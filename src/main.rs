@@ -2,6 +2,9 @@
 //! where your cursor is. Speech is turned into text on this machine with
 //! the speech model of the person's choosing. Nothing leaves it.
 
+// No console window on Windows: Heyra lives in the notification area.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod engine;
 mod model;
 mod record;
@@ -24,13 +27,12 @@ mod sound;
 // The window, orb, tray, login item, updates and TING setup: macOS only for now.
 #[cfg(target_os = "macos")]
 mod gpu_orb;
-#[cfg(target_os = "macos")]
+#[cfg_attr(windows, path = "windows/login.rs")]
 mod login;
 #[cfg(target_os = "macos")]
 mod onboarding;
 #[cfg(target_os = "macos")]
 mod ting_setup;
-#[cfg(target_os = "macos")]
 mod tray;
 #[cfg(target_os = "macos")]
 mod ui;
@@ -287,6 +289,11 @@ fn keep_running() {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // Run from a terminal with a flag (--file, --mics): print there.
+    #[cfg(windows)]
+    if args.len() > 1 {
+        unsafe { windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS) };
+    }
     if args.len() == 2 && args[1] == "--mics" {
         for mic in mics::list() {
             println!("{:?}\t{}", mic.kind, mic.name);

@@ -1,14 +1,18 @@
-//! Heyra on Windows, M1: no window, orb or tray yet. A console that says what
-//! it's doing while right Ctrl is push-to-talk. Close it, or Ctrl+C, to quit.
+//! Heyra on Windows: no window or orb yet. It runs in the background with an icon
+//! in the notification area, which says what it's doing and has the menu.
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, MB_ICONERROR, MB_OK, MSG, MessageBoxW, PM_REMOVE, PeekMessageW, TranslateMessage,
+};
 
+use crate::tray::{Action, Tray};
 use crate::worker::{self, Cmd, Phase};
-use crate::{hotkey, model, store};
+use crate::{hotkey, login, model, paste, store};
 
 /// Two copies would both hear the key and both paste.
 fn already_running() -> bool {
@@ -20,22 +24,44 @@ fn already_running() -> bool {
     }
 }
 
+fn alert(text: &str) {
+    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = "Heyra".encode_utf16().chain([0]).collect();
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+}
+
+/// The tray's events arrive as window messages on this thread.
+fn pump() {
+    unsafe {
+        let mut msg: MSG = std::mem::zeroed();
+        while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
 pub fn run(_args: Vec<String>) {
-    println!("Heyra {} for Windows: an early build, with no window yet.", env!("CARGO_PKG_VERSION"));
     if already_running() {
-        println!("Heyra is already running.");
+        alert("Heyra is already running: it's the icon by the clock.");
         return;
     }
-    println!("Data and logs: {}", store::dir().display());
     let state = worker::new_state();
+    let settings = store::load_settings();
     // Write the model down now, so the default a first run starts with is still the
     // model on the next launch, as on the Mac.
-    if store::load_settings().model.is_none() {
+    if settings.model.is_none() {
         model::Choice::saved().save();
+    }
+    // First run: start with Windows, which the menu can turn off. As on the Mac.
+    if !settings.login_offered {
+        login::set(true);
+        store::save_settings(&store::Settings { login_offered: true, ..store::load_settings() });
     }
     let (tx, rx) = mpsc::channel::<Cmd>();
     {
         let state = state.clone();
+        let tx = tx.clone();
         std::thread::spawn(move || {
             if let Err(e) = hotkey::listen(move |key| {
                 let _ = tx.send(Cmd::Key(key));
@@ -49,31 +75,47 @@ pub fn run(_args: Vec<String>) {
         let state = state.clone();
         std::thread::spawn(move || worker::run(state, rx))
     };
+    let Some(tray) = Tray::new() else {
+        alert("Heyra couldn't put its icon in the notification area.");
+        return;
+    };
 
-    // Say what's happening, once each time it changes.
     let mut said = String::new();
-    let mut takes = state.lock().unwrap().history.len();
     let mut held_at: Option<Instant> = None;
+    let mut shown_model: Option<Option<&'static str>> = None;
     loop {
-        std::thread::sleep(Duration::from_millis(100));
+        pump();
+        match tray.poll() {
+            Some(Action::Quit) => return,
+            Some(Action::Login(on)) => login::set(on),
+            Some(Action::UseModel(id)) => {
+                let _ = tx.send(Cmd::UseModel(model::Choice::Listed(id)));
+                shown_model = None;
+            }
+            Some(Action::PasteLast) => {
+                let last = state.lock().unwrap().history.last().map(|e| e.text.clone());
+                if let Some(text) = last {
+                    // Once the menu has closed and the app you were in has focus again.
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(250));
+                        let _ = paste::paste(&text);
+                    });
+                }
+            }
+            Some(Action::Open | Action::Settings) | None => {}
+        }
         let s = state.lock().unwrap();
-        let line = match (&s.blocker, s.phase) {
-            (Some(blocker), _) => blocker.clone(),
-            (None, Phase::Ready) => format!("Ready: hold right Ctrl, talk, let go. Mic: {}", s.mic_in_use),
-            (None, Phase::Listening) => "Listening…".into(),
-            (None, Phase::Transcribing) => "Writing…".into(),
-            (None, _) => s.message.clone(),
+        let line = match (&s.blocker, s.phase, s.progress) {
+            (Some(blocker), _, _) => blocker.clone(),
+            (None, Phase::Loading, Some(p)) => format!("Heyra: downloading the voice model, {:.0}%", p * 100.0),
+            (None, Phase::Ready, _) => "Heyra: hold right Ctrl and talk".into(),
+            (None, Phase::Listening, _) => "Heyra: listening".into(),
+            (None, Phase::Transcribing, _) => "Heyra: writing".into(),
+            (None, _, _) => format!("Heyra: {}", s.message),
         };
         if line != said {
-            println!("{line}");
+            tray.set_tooltip(&line);
             said = line;
-        }
-        if s.history.len() > takes {
-            takes = s.history.len();
-            if let Some(entry) = s.history.last() {
-                let into = entry.app.as_deref().map(|a| format!(" into {a}")).unwrap_or_default();
-                println!("  {:.1}s of speech, written in {:.2}s{into}", entry.secs, entry.took);
-            }
         }
         // Nowhere to type: there's no copy card yet, so it goes on the clipboard.
         if let Some((text, at)) = s.held.clone()
@@ -82,14 +124,22 @@ pub fn run(_args: Vec<String>) {
             held_at = Some(at);
             if let Ok(mut clipboard) = arboard::Clipboard::new() {
                 let _ = clipboard.set_text(text);
-                println!("  Nowhere to type: the take is on the clipboard.");
             }
         }
+        let current = match &s.model {
+            model::Choice::Listed(id) => Some(*id),
+            model::Choice::Folder(_) => None,
+        };
         drop(s);
+        if shown_model != Some(current) {
+            tray.show_model(current);
+            shown_model = Some(current);
+        }
         if worker.is_finished() {
-            println!("Heyra stopped. The log is in {}", store::dir().join("heyra.log").display());
-            std::thread::sleep(Duration::from_secs(5));
+            let message = state.lock().unwrap().message.clone();
+            alert(&format!("Heyra stopped: {message}\n\nThe log is in {}", store::dir().join("heyra.log").display()));
             return;
         }
+        std::thread::sleep(Duration::from_millis(30));
     }
 }
