@@ -22,3 +22,20 @@ pub struct Checks {
 pub fn check() -> Checks {
     Checks { mic: Mic::Allowed, accessibility: true, fn_free: true }
 }
+
+/// Windows asks for the microphone itself, the first time it's opened.
+pub fn request_mic(done: impl Fn(bool) + 'static) {
+    done(true);
+}
+
+/// Open a page of Windows Settings.
+pub fn open_settings(pane: &str) {
+    if !pane.is_empty() {
+        let _ = std::process::Command::new("explorer.exe").arg(pane).spawn();
+    }
+}
+
+pub const PANE_MICROPHONE: &str = "ms-settings:privacy-microphone";
+/// Windows has no Accessibility step for the keyboard hook.
+pub const PANE_ACCESSIBILITY: &str = "";
+pub const PANE_KEYBOARD: &str = "ms-settings:typing";

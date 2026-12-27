@@ -93,6 +93,7 @@ pub fn p() -> &'static Palette {
 
 /// Is the Mac set to light mode? Main thread only.
 #[allow(unexpected_cfgs)]
+#[cfg(target_os = "macos")]
 fn mac_is_light() -> bool {
     use cocoa::base::{id, nil};
     use objc::{class, msg_send, sel, sel_impl};
@@ -2275,6 +2276,7 @@ pub struct Caption {
 
 /// Fade a window in or out; the window server runs the animation.
 #[allow(unexpected_cfgs)]
+#[cfg(target_os = "macos")]
 pub fn fade(window: &Window, visible: bool) {
     use objc::runtime::Object;
     use objc::{msg_send, sel, sel_impl};
@@ -2502,6 +2504,7 @@ impl Render for Held {
 /// Show the pointing hand (or the arrow again) while Heyra isn't the active app: the dot
 /// is hovered over other apps' windows, where macOS would otherwise keep their cursor.
 #[allow(unexpected_cfgs)]
+#[cfg(target_os = "macos")]
 pub fn hand_cursor(on: bool) {
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
@@ -2524,6 +2527,7 @@ pub fn hand_cursor(on: bool) {
 
 /// The toast only informs: clicks go to whatever is under it.
 #[allow(unexpected_cfgs)]
+#[cfg(target_os = "macos")]
 fn click_through(window: &Window) {
     use objc::runtime::{Object, YES};
     use objc::{msg_send, sel, sel_impl};
@@ -2542,6 +2546,7 @@ fn click_through(window: &Window) {
 /// the key window, so ⌘V would land here and beep instead of in the app you're typing
 /// in. A window ordered out loses key; ordered back without being made key, it stays shown.
 #[allow(unexpected_cfgs)]
+#[cfg(target_os = "macos")]
 pub fn give_back_keyboard(window: &Window) {
     use objc::runtime::Object;
     use objc::{msg_send, sel, sel_impl};
@@ -2561,6 +2566,7 @@ pub fn give_back_keyboard(window: &Window) {
 /// macOS draws a shadow around even a clear window, and a titled window's top edge;
 /// the floating pieces must have neither.
 #[allow(unexpected_cfgs)]
+#[cfg(target_os = "macos")]
 fn no_shadow(window: &Window) {
     use objc::runtime::{NO, Object};
     use objc::{msg_send, sel, sel_impl};
@@ -2594,3 +2600,35 @@ impl Render for Hotspot {
             .on_click(move |_, _, _| clicked.set(true))
     }
 }
+
+// Windows: the floating pieces around the orb only open once there's an orb, so these
+// can wait for it; dark or light follows Windows' app setting.
+
+/// Is Windows set to light mode for apps?
+#[cfg(windows)]
+fn mac_is_light() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let key: Vec<u16> = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize".encode_utf16().chain([0]).collect();
+    let name: Vec<u16> = "AppsUseLightTheme".encode_utf16().chain([0]).collect();
+    let mut value = 0u32;
+    let mut size = 4u32;
+    let status = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut value as *mut u32).cast(), &mut size)
+    };
+    status == 0 && value == 1
+}
+
+#[cfg(windows)]
+pub fn fade(_window: &Window, _visible: bool) {}
+
+#[cfg(windows)]
+pub fn hand_cursor(_on: bool) {}
+
+#[cfg(windows)]
+fn click_through(_window: &Window) {}
+
+#[cfg(windows)]
+pub fn give_back_keyboard(_window: &Window) {}
+
+#[cfg(windows)]
+fn no_shadow(_window: &Window) {}

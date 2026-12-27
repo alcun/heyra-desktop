@@ -83,3 +83,26 @@ pub fn listen(on_key: impl Fn(Key) + Send + Sync + 'static) -> Result<(), String
     }
     Ok(())
 }
+
+// The Mac's own push-to-talk button, chosen in Settings: right Ctrl only on Windows for now.
+
+/// No permission is needed to watch the keyboard on Windows.
+pub fn trusted(_prompt: bool) -> bool {
+    true
+}
+
+pub fn set_button(_button: Option<crate::store::Button>) {}
+
+pub fn button() -> Option<crate::store::Button> {
+    None
+}
+
+pub fn record(_on: bool) {}
+
+pub fn recording() -> bool {
+    false
+}
+
+pub fn name(_button: crate::store::Button) -> String {
+    String::new()
+}

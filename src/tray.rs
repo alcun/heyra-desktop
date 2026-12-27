@@ -1,47 +1,24 @@
-//! The menu bar icon: Heyra lives here, not in the Dock. On Windows it's the
-//! notification area icon, without Open and Settings until there's a window.
+//! The menu bar icon: Heyra lives here, not in the Dock. On Windows, the
+//! notification area icon, with the same menu.
 
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 pub struct Tray {
     _icon: TrayIcon,
-    #[cfg_attr(windows, allow(dead_code))]
     open: MenuItem,
-    #[cfg_attr(windows, allow(dead_code))]
     settings: MenuItem,
     paste_last: MenuItem,
-    /// Windows: start Heyra when you sign in.
-    #[cfg(windows)]
-    login: CheckMenuItem,
-    /// Windows, until Settings comes: the sounds switch and the microphone list.
-    #[cfg(windows)]
-    sounds: CheckMenuItem,
-    #[cfg(windows)]
-    mic_menu: Submenu,
-    /// None is the Windows default input.
-    #[cfg(windows)]
-    mics: Vec<(Option<String>, CheckMenuItem)>,
     /// Voice model: one tick per listed model.
     models: Vec<(&'static str, CheckMenuItem)>,
     quit: MenuItem,
 }
 
 pub enum Action {
-    #[cfg_attr(windows, allow(dead_code))]
     Open,
-    #[cfg_attr(windows, allow(dead_code))]
     Settings,
     PasteLast,
     UseModel(&'static str),
-    /// Start with Windows turned on or off.
-    #[cfg(windows)]
-    Login(bool),
-    #[cfg(windows)]
-    Sounds(bool),
-    /// None for the Windows default.
-    #[cfg(windows)]
-    Mic(Option<String>),
     Quit,
 }
 
@@ -85,64 +62,20 @@ impl Tray {
             voice.append(item).ok()?;
         }
         let menu = Menu::new();
+        menu.append_items(&[&open, &paste_last, &voice, &settings, &PredefinedMenuItem::separator(), &quit]).ok()?;
+        let icon = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_tooltip(if cfg!(windows) { "Heyra: hold right Ctrl and talk" } else { "Heyra: hold fn and talk" });
         #[cfg(target_os = "macos")]
-        let icon = {
-            menu.append_items(&[&open, &paste_last, &voice, &settings, &PredefinedMenuItem::separator(), &quit]).ok()?;
-            TrayIconBuilder::new()
-                .with_menu(Box::new(menu))
-                .with_icon_templated(mark())
-                .with_tooltip("Heyra: hold fn and talk")
-                .build()
-                .ok()?
-        };
+        let icon = icon.with_icon_templated(mark());
         #[cfg(windows)]
-        let login = CheckMenuItem::new("Start with Windows", true, crate::login::enabled(), None);
-        #[cfg(windows)]
-        let sounds = CheckMenuItem::new("Sounds", true, crate::sound::enabled(), None);
-        #[cfg(windows)]
-        let mic_menu = Submenu::new("Microphone", true);
-        #[cfg(windows)]
-        let icon = {
-            menu.append_items(&[&paste_last, &mic_menu, &voice, &sounds, &login, &PredefinedMenuItem::separator(), &quit]).ok()?;
-            TrayIconBuilder::new()
-                .with_menu(Box::new(menu))
-                .with_icon(mark())
-                .with_tooltip("Heyra: starting")
-                .build()
-                .ok()?
-        };
-        Some(Self {
-            _icon: icon,
-            open,
-            settings,
-            paste_last,
-            #[cfg(windows)]
-            login,
-            #[cfg(windows)]
-            sounds,
-            #[cfg(windows)]
-            mic_menu,
-            #[cfg(windows)]
-            mics: Vec::new(),
-            models,
-            quit,
-        })
+        let icon = icon.with_icon(mark());
+        let icon = icon.build().ok()?;
+        Some(Self { _icon: icon, open, settings, paste_last, models, quit })
     }
 
     pub fn poll(&self) -> Option<Action> {
         let event = MenuEvent::receiver().try_recv().ok()?;
-        #[cfg(windows)]
-        if event.id == *self.login.id() {
-            return Some(Action::Login(self.login.is_checked()));
-        }
-        #[cfg(windows)]
-        if event.id == *self.sounds.id() {
-            return Some(Action::Sounds(self.sounds.is_checked()));
-        }
-        #[cfg(windows)]
-        if let Some((name, _)) = self.mics.iter().find(|(_, item)| event.id == *item.id()) {
-            return Some(Action::Mic(name.clone()));
-        }
         if event.id == *self.open.id() {
             Some(Action::Open)
         } else if event.id == *self.settings.id() {
@@ -161,32 +94,5 @@ impl Tray {
         for (id, item) in &self.models {
             item.set_checked(current == Some(*id));
         }
-    }
-
-    /// The microphones, rebuilt when the list changes, with a tick on the one chosen.
-    #[cfg(windows)]
-    pub fn show_mics(&mut self, names: &[String], chosen: Option<&str>) {
-        let listed: Vec<Option<String>> = self.mics.iter().map(|(n, _)| n.clone()).collect();
-        let wanted: Vec<Option<String>> = std::iter::once(None).chain(names.iter().cloned().map(Some)).collect();
-        if listed != wanted {
-            for (_, item) in self.mics.drain(..) {
-                let _ = self.mic_menu.remove(&item);
-            }
-            for name in wanted {
-                let label = name.clone().unwrap_or_else(|| "Windows default".into());
-                let item = CheckMenuItem::new(label, true, false, None);
-                let _ = self.mic_menu.append(&item);
-                self.mics.push((name, item));
-            }
-        }
-        for (name, item) in &self.mics {
-            item.set_checked(name.as_deref() == chosen);
-        }
-    }
-
-    /// What Heyra is doing, shown when the pointer rests on the icon.
-    #[cfg(windows)]
-    pub fn set_tooltip(&self, text: &str) {
-        let _ = self._icon.set_tooltip(Some(text));
     }
 }

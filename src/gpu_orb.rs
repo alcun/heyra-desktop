@@ -10,17 +10,24 @@
 
 #![allow(unexpected_cfgs)] // objc 0.2's macros check a cfg this crate doesn't declare
 
+#[cfg(target_os = "macos")]
 use cocoa::appkit::{NSBackingStoreType, NSScreen, NSView, NSWindowStyleMask};
+#[cfg(target_os = "macos")]
 use cocoa::base::{NO, YES, id, nil};
+#[cfg(target_os = "macos")]
 use cocoa::foundation::{NSPoint, NSRect, NSSize};
+#[cfg(target_os = "macos")]
 use metal::{
     CommandQueue, CompileOptions, Device, MTLClearColor, MTLLoadAction, MTLOrigin, MTLPixelFormat,
     MTLPrimitiveType, MTLRegion, MTLSize, MTLStorageMode, MTLStoreAction, MTLTextureUsage, MetalLayer,
     RenderPassDescriptor, RenderPipelineDescriptor, RenderPipelineState, TextureDescriptor, TextureRef,
 };
+#[cfg(target_os = "macos")]
 use core_graphics_types::geometry::CGSize;
+#[cfg(target_os = "macos")]
 use objc::{class, msg_send, sel, sel_impl};
 
+#[cfg(target_os = "macos")]
 const SHADER: &str = r#"
 #include <metal_stdlib>
 using namespace metal;
@@ -202,12 +209,14 @@ impl Motion {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub struct Gpu {
     device: Device,
     queue: CommandQueue,
     pipeline: RenderPipelineState,
 }
 
+#[cfg(target_os = "macos")]
 impl Gpu {
     pub fn new() -> Result<Self, String> {
         let device = Device::system_default().ok_or("no Metal device")?;
@@ -268,6 +277,7 @@ impl Gpu {
 }
 
 /// A borderless, click-through panel at the bottom centre, above the Dock, holding a Metal layer.
+#[cfg(target_os = "macos")]
 pub struct Overlay {
     panel: id,
     /// Centre of the orb in top-left screen points (GPUI's coordinates).
@@ -278,12 +288,14 @@ pub struct Overlay {
     visible: bool,
 }
 
+#[cfg(target_os = "macos")]
 const SIZE: f64 = 120.0;
 
 /// Where the orb sits: under the menu bar, or (the default) above the Dock.
 pub static ORB_TOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The panel's frame for the orb's spot on the main screen, in Cocoa's bottom-left points.
+#[cfg(target_os = "macos")]
 unsafe fn spot(top: bool) -> NSRect {
     let screen = unsafe { NSScreen::mainScreen(nil) };
     let frame = unsafe { NSScreen::visibleFrame(screen) }; // excludes the Dock and menu bar
@@ -293,6 +305,7 @@ unsafe fn spot(top: bool) -> NSRect {
 }
 
 /// The centre of a frame, in top-left screen points (GPUI's coordinates).
+#[cfg(target_os = "macos")]
 unsafe fn centre_of(rect: NSRect) -> (f64, f64) {
     let screens: id = unsafe { msg_send![class!(NSScreen), screens] };
     let primary: id = unsafe { msg_send![screens, objectAtIndex: 0u64] };
@@ -300,6 +313,7 @@ unsafe fn centre_of(rect: NSRect) -> (f64, f64) {
     (rect.origin.x + SIZE / 2.0, top - (rect.origin.y + SIZE / 2.0))
 }
 
+#[cfg(target_os = "macos")]
 impl Overlay {
     /// Must be called on the main thread.
     pub fn new() -> Result<Self, String> {
@@ -377,6 +391,7 @@ impl Overlay {
 
 /// The pointer, in top-left screen points (GPUI's coordinates).
 #[allow(unexpected_cfgs)]
+#[cfg(target_os = "macos")]
 pub fn pointer() -> (f64, f64) {
     unsafe {
         let at: NSPoint = msg_send![class!(NSEvent), mouseLocation];
@@ -384,4 +399,45 @@ pub fn pointer() -> (f64, f64) {
         let primary: id = msg_send![screens, objectAtIndex: 0u64];
         (at.x, NSScreen::frame(primary).size.height - at.y)
     }
+}
+
+// Windows: no orb yet. Everything that shows it already copes with there being none.
+#[cfg(windows)]
+pub struct Gpu;
+
+#[cfg(windows)]
+impl Gpu {
+    pub fn new() -> Result<Self, String> {
+        Err("the orb isn't on Windows yet".into())
+    }
+
+    pub fn snapshot(&self, _size: u64, _u: &Uniforms) -> Vec<u8> {
+        Vec::new()
+    }
+}
+
+#[cfg(windows)]
+pub struct Overlay {
+    pub centre: (f64, f64),
+}
+
+#[cfg(windows)]
+impl Overlay {
+    pub fn new() -> Result<Self, String> {
+        Err("the orb isn't on Windows yet".into())
+    }
+
+    pub fn place(&mut self, _top: bool) {}
+
+    pub fn show(&mut self) {}
+
+    pub fn hide(&mut self) {}
+
+    pub fn draw(&self, _u: Uniforms) {}
+}
+
+/// Only used to hover the orb, which Windows doesn't have yet.
+#[cfg(windows)]
+pub fn pointer() -> (f64, f64) {
+    (f64::MIN, f64::MIN)
 }

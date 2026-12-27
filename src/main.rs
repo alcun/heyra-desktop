@@ -23,40 +23,25 @@ mod paste;
 mod setup;
 mod sound;
 
-// The window, orb, tray, login item, updates and TING setup: macOS only for now.
-#[cfg(target_os = "macos")]
+// The orb draws with Metal, so on Windows it says there's none for now.
 mod gpu_orb;
 #[cfg_attr(windows, path = "windows/login.rs")]
 mod login;
-#[cfg(target_os = "macos")]
 mod onboarding;
-#[cfg(target_os = "macos")]
 mod ting_setup;
 mod tray;
-#[cfg(target_os = "macos")]
 mod ui;
-#[cfg(target_os = "macos")]
 mod update;
 
-// Windows M1: no window yet, push-to-talk from a console.
-#[cfg(windows)]
-#[path = "windows/app.rs"]
-mod app;
-
-#[cfg(target_os = "macos")]
 use std::borrow::Cow;
-#[cfg(target_os = "macos")]
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "macos")]
 use gpui::{actions, App, Application, KeyBinding};
 
-#[cfg(target_os = "macos")]
 actions!(heyra, [Quit, CloseWindow]);
 
 use engine::Transducer;
-#[cfg(target_os = "macos")]
 use worker::{Cmd, Phase};
 
 /// `heyra --file clip.wav` prints a transcript: a quick check of the engine.
@@ -136,7 +121,6 @@ fn transcribe_file(path: &str) {
 }
 
 /// `heyra --preview-orb`: the orb alone with a fake voice, for design work.
-#[cfg(target_os = "macos")]
 fn preview_orb(state: worker::Shared) {
     {
         let state = state.clone();
@@ -174,7 +158,6 @@ fn preview_orb(state: worker::Shared) {
 
 /// Eases the voice and integrates the orb's clocks, then draws a frame.
 /// Talking winds the shells up; writing releases them outward.
-#[cfg(target_os = "macos")]
 struct OrbDriver {
     overlay: Option<gpu_orb::Overlay>,
     last: std::time::Instant,
@@ -198,25 +181,19 @@ fn replaced_bundle() -> Option<std::path::PathBuf> {
 }
 
 /// How long the pointer rests on the dot before "Dictate fn" shows.
-#[cfg(target_os = "macos")]
 const HOVER_TIP_AFTER: Duration = Duration::from_millis(250);
 
 /// How long a take with nowhere to go is offered to copy.
-#[cfg(target_os = "macos")]
 const HELD_FOR: Duration = Duration::from_secs(12);
 
 /// How long a toast stays above the dot.
-#[cfg(target_os = "macos")]
 const TOAST_FOR: Duration = Duration::from_secs(3);
 
 /// Size of the resting dot, as a fraction of the full orb.
-#[cfg(target_os = "macos")]
 const IDLE_SCALE: f32 = 0.12;
 /// Size of the dot under the pointer.
-#[cfg(target_os = "macos")]
 const HOVER_SCALE: f32 = 0.3;
 
-#[cfg(target_os = "macos")]
 impl OrbDriver {
     fn new() -> Self {
         gpu_orb::ORB_TOP.store(store::load_settings().orb_top, std::sync::atomic::Ordering::Relaxed);
@@ -426,15 +403,16 @@ fn main() {
         return;
     }
 
-    #[cfg(target_os = "macos")]
     run_app(args);
-    #[cfg(windows)]
-    app::run(args);
 }
 
 /// The app itself: the window, the orb, the tray and push-to-talk.
-#[cfg(target_os = "macos")]
 fn run_app(args: Vec<String>) {
+    // Two copies would both hear the key and both paste.
+    #[cfg(windows)]
+    if already_running() {
+        return;
+    }
     let state = worker::new_state();
     // `heyra --preview-words`: the app as usual, with the words box up, two lines' worth.
     if args.iter().any(|a| a == "--preview-words") {
@@ -480,6 +458,8 @@ fn run_app(args: Vec<String>) {
     if settings.last_version.as_deref() != Some(version) {
         store::save_settings(&store::Settings { last_version: Some(version.into()), ..store::load_settings() });
     }
+    // Updates come from the Mac's releases and Homebrew: not on Windows yet.
+    #[cfg(target_os = "macos")]
     update::start(state.clone());
     // Write the model down now, so the default a first run starts with is still the
     // model on the next launch (once onboarded, an unsaved choice reads as Parakeet).
@@ -541,7 +521,8 @@ fn run_app(args: Vec<String>) {
     }
 
     // First run from the app bundle: open at login, which Settings can turn off.
-    let in_bundle = std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS"));
+    // On Windows there's no bundle to tell a build from the app, so the first run counts.
+    let in_bundle = cfg!(windows) || std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS"));
     sound::set_enabled(settings.sounds);
     if in_bundle && !settings.login_offered {
         login::set(true);
@@ -567,9 +548,13 @@ fn run_app(args: Vec<String>) {
         });
     }
     app.run(move |cx: &mut App| {
+        #[cfg(target_os = "macos")]
         keep_running();
         // A menu bar app has no menus, so the usual keys are bound here.
+        #[cfg(target_os = "macos")]
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-w", CloseWindow, None)]);
+        #[cfg(windows)]
+        cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new("ctrl-w", CloseWindow, None)]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &CloseWindow, cx| {
             // Deferred: during key dispatch GPUI holds the window, so updating it here fails.
@@ -732,6 +717,8 @@ fn run_app(args: Vec<String>) {
                     // Updated on disk (brew upgrade swaps the app, not the running copy):
                     // at rest, start the new version. Looked at every five seconds.
                     // Not while the welcome window is up: that's someone in the middle of something.
+                    #[cfg(target_os = "macos")]
+                    {
                     let welcoming = cx.windows().iter().any(|w| w.downcast::<onboarding::Onboarding>().is_some());
                     if frame.is_multiple_of(300) && phase == Phase::Ready && !welcoming && let Some(app) = replaced_bundle() {
                         store::log(&format!("updated on disk: restarting into {}", app.display()));
@@ -741,6 +728,7 @@ fn run_app(args: Vec<String>) {
                             .arg(&app)
                             .spawn();
                         cx.quit();
+                    }
                     }
                     if words_closed.replace(false) {
                         worker::SHOW_WORDS.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -868,4 +856,17 @@ fn run_app(args: Vec<String>) {
         .detach();
         cx.activate(true);
     });
+}
+
+/// Another Heyra holds the name already.
+#[cfg(windows)]
+fn already_running() -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name: Vec<u16> = "Local\\Heyra".encode_utf16().chain([0]).collect();
+    unsafe {
+        // Kept for the life of the process, so the name stays taken.
+        let mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        !mutex.is_null() && GetLastError() == ERROR_ALREADY_EXISTS
+    }
 }
