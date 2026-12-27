@@ -87,6 +87,11 @@ pub fn is_light() -> bool {
 }
 
 /// The palette in use.
+/// What this computer is called in the words: "on this Mac", "on this PC".
+pub const MACHINE: &str = if cfg!(windows) { "PC" } else { "Mac" };
+/// The microphone the system itself is set to use.
+pub const SYSTEM_MIC: &str = if cfg!(windows) { "Same as Windows" } else { "Same as the Mac" };
+
 pub fn p() -> &'static Palette {
     if is_light() { &LIGHT } else { &DARK }
 }
@@ -1119,7 +1124,7 @@ impl Main {
                     .flex()
                     .flex_col()
                     .child(if recent.is_empty() {
-                        group(Some("Recent"), vec![row("none").child(hint("Hold fn anywhere and talk.")).into_any_element()], None)
+                        group(Some("Recent"), vec![row("none").child(hint(&format!("Hold {} anywhere and talk.", crate::hotkey::KEY))).into_any_element()], None)
                     } else {
                         group(Some("Recent"), recent, None)
                     }),
@@ -1377,7 +1382,7 @@ impl Main {
             None => "Loading…".to_string(),
         };
         let steps = [
-            (model_ready, "Speech model on this Mac"),
+            (model_ready, if cfg!(windows) { "Speech model on this PC" } else { "Speech model on this Mac" }),
             (checks.mic == Mic::Allowed, "Microphone"),
             (checks.accessibility, "Accessibility"),
             (checks.fn_free, "fn key"),
@@ -1396,7 +1401,7 @@ impl Main {
                 if checks.mic == Mic::Denied {
                     "Turned off. Allow it in Settings.".into()
                 } else {
-                    "Asked the first time you hold fn.".into()
+                    format!("Asked the first time you hold {}.", crate::hotkey::KEY)
                 },
                 (checks.mic == Mic::Denied).then_some(("Open Settings", setup::PANE_MICROPHONE)),
             ))
@@ -1414,7 +1419,7 @@ impl Main {
                 "Set Press 🌐 key to Do nothing.".into(),
                 Some(("Keyboard", setup::PANE_KEYBOARD)),
             ))
-            .child(step("s-take", steps[4].0, steps[4].1, "Hold fn in any text box and talk.".into(), None));
+            .child(step("s-take", steps[4].0, steps[4].1, format!("Hold {} in any text box and talk.", crate::hotkey::KEY), None));
         // In a card, like the groups on Settings.
         (done < steps.len()).then(|| {
             div().px(px(18.)).pt(px(16.)).pb(px(6.)).rounded(px(14.)).bg(rgb(p().panel)).border_1().border_color(rgb(p().hair)).child(setup_list)
@@ -1442,7 +1447,7 @@ impl Main {
         } else if recording {
             "Press a key or mouse button…".to_string()
         } else {
-            chosen.map_or("fn".into(), |b| format!("fn or {}", crate::hotkey::name(b)))
+            chosen.map_or(crate::hotkey::KEY.into(), |b| format!("{} or {}", crate::hotkey::KEY, crate::hotkey::name(b)))
         };
         let key_row = row("push-to-talk")
             .child(div().flex_1().text_size(px(15.)).text_color(rgb(p().ink)).child("Push to talk"))
@@ -1454,7 +1459,7 @@ impl Main {
                     store::save_settings(&store::Settings { button: None, ..settings });
                 }))
             })
-            .when(!recording, |d| {
+            .when(!recording && cfg!(target_os = "macos"), |d| {
                 d.child(button("choose", if chosen.is_some() { "Change" } else { "Add a key" }).on_click(|_, _, _| crate::hotkey::record(true)))
             });
         let talk_footer = if fn_free {
@@ -1649,9 +1654,9 @@ impl Main {
                 (m.name.clone(), tag, Some(m.name))
             })
             .collect();
-        options.push((format!("Same as the Mac ({mac_default})"), None, None));
+        options.push((format!("{SYSTEM_MIC} ({mac_default})"), None, None));
         options.extend(other.into_iter().map(|m| (m.name.clone(), None, Some(m.name))));
-        let current_mic = chosen.clone().unwrap_or_else(|| "Same as the Mac".into());
+        let current_mic = chosen.clone().unwrap_or_else(|| SYSTEM_MIC.into());
         let mut rows: Vec<AnyElement> = Vec::new();
         for (i, (name, tag, value)) in options.into_iter().enumerate() {
             let selected = chosen == value;
@@ -1820,7 +1825,7 @@ impl Main {
             let (status, color) = status(&choice, if using {
                 ("In use".into(), p().gold)
             } else if here {
-                ("On this Mac".into(), p().dim)
+                (format!("On this {MACHINE}"), p().dim)
             } else {
                 (format!("{} MB", m.mb), p().dim)
             });
@@ -1940,7 +1945,7 @@ impl Render for Main {
                         Phase::Listening => "Listening",
                         Phase::Transcribing => "Writing",
                         Phase::Loading => "Loading",
-                        Phase::Ready => "Ready · fn",
+                        Phase::Ready => if cfg!(windows) { "Ready · right Ctrl" } else { "Ready · fn" },
                         Phase::Error => "Check Home",
                     }).opacity(shown)))
                     .child(label(short(&mic, 17)).text_color(rgb(p().dim)).whitespace_nowrap().opacity(shown))
@@ -1953,14 +1958,17 @@ impl Render for Main {
                             .gap_2()
                             .opacity(shown)
                             .child(label(concat!("v", env!("CARGO_PKG_VERSION"))).text_color(rgb(p().dim)))
-                            .child({
+                            // Updates follow the Mac's releases: not on Windows yet.
+                            .when(cfg!(target_os = "macos"), |d| {
                                 let state = self.state.clone();
-                                div()
-                                    .id("check-updates")
-                                    .cursor_pointer()
-                                    .child(label("Check for updates").text_color(rgb(p().slate)))
-                                    .hover(|d| d.opacity(0.7))
-                                    .on_click(move |_, _, _| crate::update::check_now(state.clone()))
+                                d.child(
+                                    div()
+                                        .id("check-updates")
+                                        .cursor_pointer()
+                                        .child(label("Check for updates").text_color(rgb(p().slate)))
+                                        .hover(|d| d.opacity(0.7))
+                                        .on_click(move |_, _, _| crate::update::check_now(state.clone())),
+                                )
                             }),
                     ),
             );

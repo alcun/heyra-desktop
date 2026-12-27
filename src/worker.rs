@@ -472,7 +472,7 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
     let ready = |state: &Shared| {
         let mut s = state.lock().unwrap();
         s.phase = Phase::Ready;
-        s.message = "Hold fn and talk".into();
+        s.message = format!("Hold {} and talk", crate::hotkey::KEY);
         s.level = 0.0;
         s.hands_free = false;
         // Kept if it's the finished text, lingering; a take thrown away goes at once.
@@ -623,7 +623,7 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
                         hands_free = true;
                         let mut s = state.lock().unwrap();
                         s.hands_free = true;
-                        s.message = "Hands-free: tap fn to stop".into();
+                        s.message = format!("Hands-free: tap {} to stop", crate::hotkey::KEY);
                     } else {
                         last_tap = Some(Instant::now());
                         recording = false;

@@ -670,7 +670,7 @@ fn run_app(args: Vec<String>) {
                         }
                         (true, Some(since)) if hover_tip.is_none() && toast.is_none() && since.elapsed() > HOVER_TIP_AFTER => {
                             if let Some(centre) = orb.centre() {
-                                let view = ui::Toast { lead: "Dictate".into(), text: String::new(), key: Some("fn") };
+                                let view = ui::Toast { lead: "Dictate".into(), text: String::new(), key: Some(hotkey::KEY) };
                                 hover_tip = ui::open_toast(cx, centre, 34., view);
                             }
                         }

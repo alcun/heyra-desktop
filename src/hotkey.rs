@@ -25,6 +25,9 @@ pub enum Key {
     Escape,
 }
 
+/// The push-to-talk key, as the person sees it written.
+pub const KEY: &str = "fn";
+
 const FN_KEY: i64 = 63;
 const F12: i64 = 111;
 

@@ -164,8 +164,9 @@ fn keycap() -> gpui::Div {
         .font_family(MONO)
         .text_size(px(11.5))
         .text_color(rgb(CREAM))
-        .child(globe())
-        .child("fn")
+        // The Mac's key has the globe on it; Windows' is plain.
+        .children(cfg!(target_os = "macos").then(globe))
+        .child(if cfg!(windows) { "Right Ctrl" } else { "fn" })
 }
 
 /// One line of text, with "fn" shown as the key.
@@ -322,7 +323,7 @@ impl Render for Onboarding {
         let (title, words, main, other): (String, String, Option<&'static str>, Option<&'static str>) = match self.step {
             Step::Welcome => (
                 "Heyra".into(),
-                "Push-to-talk dictation. Runs on this Mac, offline.".into(),
+                format!("Push-to-talk dictation. Runs on this {}, offline.", crate::ui::MACHINE),
                 Some("Set up"),
                 None,
             ),
@@ -397,7 +398,7 @@ impl Render for Onboarding {
             ),
             Step::Keep => (
                 "Done".into(),
-                "Takes are saved in History, on this Mac.\nKey, model, mic: Settings.\nHeyra runs from the menu bar.".into(),
+                format!("Takes are saved in History, on this {}.\nKey, model, mic: Settings.\nHeyra runs from the {}.", crate::ui::MACHINE, if cfg!(windows) { "notification area" } else { "menu bar" }),
                 Some("Done"),
                 None,
             ),
@@ -447,7 +448,7 @@ impl Render for Onboarding {
                 // Off it goes, to the dot it lives in.
                 Step::Keep => {
                     this.state.lock().unwrap().toast =
-                        Some(("Ready".into(), "Hold fn anywhere".into(), Instant::now()));
+                        Some(("Ready".into(), format!("Hold {} anywhere", crate::hotkey::KEY), Instant::now()));
                     window.remove_window();
                     // Bring Home forward, opening it only if it isn't already.
                     match cx.windows().into_iter().find_map(|w| w.downcast::<crate::ui::Main>()) {

@@ -106,3 +106,6 @@ pub fn recording() -> bool {
 pub fn name(_button: crate::store::Button) -> String {
     String::new()
 }
+
+/// The push-to-talk key, as the person sees it written.
+pub const KEY: &str = "right Ctrl";
