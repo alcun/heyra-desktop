@@ -24,6 +24,12 @@ pub enum Action {
 
 /// A small gauge mark: three rounded bars, tall-short-tall like an h, drawn at 2x for a crisp template icon.
 fn mark() -> Icon {
+    // White on the taskbar; the Mac draws it as a template in its own colour.
+    mark_in(if cfg!(windows) { [255, 255, 255] } else { [0, 0, 0] })
+}
+
+/// The mark in one colour.
+fn mark_in(colour: [u8; 3]) -> Icon {
     const S: usize = 36;
     let mut rgba = vec![0u8; S * S * 4];
     // (x centre, half height) for each bar
@@ -40,9 +46,7 @@ fn mark() -> Icon {
                 a = a.max((0.5 - d).clamp(0.0, 1.0));
             }
             let i = (y * S + x) * 4;
-            // White on the taskbar; the Mac draws it as a template in its own colour.
-            #[cfg(windows)]
-            rgba[i..i + 3].fill(255);
+            rgba[i..i + 3].copy_from_slice(&colour);
             rgba[i + 3] = (a * 255.0) as u8;
         }
     }
@@ -87,6 +91,12 @@ impl Tray {
         } else {
             self.models.iter().find(|(_, item)| event.id == *item.id()).map(|(id, _)| Action::UseModel(id))
         }
+    }
+
+    /// Windows, until it has the orb: the icon turns gold while Heyra is listening.
+    #[cfg(windows)]
+    pub fn show_listening(&self, on: bool) {
+        let _ = self._icon.set_icon(Some(if on { mark_in([0xd9, 0xa3, 0x66]) } else { mark() }));
     }
 
     /// Tick the model in use (none for a folder of your own).

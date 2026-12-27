@@ -6,7 +6,8 @@
   go, and the words are pasted where your cursor is, with your clipboard put back and
   the take kept out of Win+V history. The welcome window, Home, Settings and History
   are the same as on the Mac, and so is the tray menu. It starts with Windows unless
-  you turn that off in Settings. No orb or updates on Windows yet. It can't type into windows run as
+  you turn that off in Settings. Until the orb comes to Windows, the tray icon turns
+  gold while Heyra is listening. No orb or updates on Windows yet. It can't type into windows run as
   administrator or games with anti-cheat.
 - A take that follows another in the same app within two minutes is pasted with a
   space before it, so takes no longer run together.

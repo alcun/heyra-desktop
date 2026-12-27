@@ -581,6 +581,8 @@ fn run_app(args: Vec<String>) {
             ui::open_main(cx, state.clone(), tx.clone());
         }
         let tray = tray::Tray::new();
+        #[cfg(windows)]
+        let mut tray_lit = false;
         let mut shown_model: Option<Option<&'static str>> = None;
         let main_state = state.clone();
         let main_tx = tx.clone();
@@ -827,6 +829,14 @@ fn run_app(args: Vec<String>) {
                         }
                         Some(tray::Action::Quit) => cx.quit(),
                         None => {}
+                    }
+                    // No orb on Windows yet: the tray icon shows Heyra listening instead.
+                    #[cfg(windows)]
+                    if let Some(t) = &tray
+                        && tray_lit != (phase == Phase::Listening)
+                    {
+                        tray_lit = phase == Phase::Listening;
+                        t.show_listening(tray_lit);
                     }
                     // The tick follows the model in use, however it was chosen.
                     if let Some(t) = &tray {
