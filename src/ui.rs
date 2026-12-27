@@ -607,7 +607,7 @@ pub fn open_main(cx: &mut App, state: Shared, cmds: Sender<Cmd>) {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some("Heyra".into()),
-                appears_transparent: true,
+                appears_transparent: cfg!(target_os = "macos"), // Windows keeps its own title bar: minimise, drag, close
                 traffic_light_position: Some(point(px(16.), px(16.))),
             }),
             window_min_size: Some(size(px(760.), px(520.))),
@@ -1388,11 +1388,14 @@ impl Main {
             (checks.fn_free, "fn key"),
             (count > 0, "First take"),
         ];
-        let done = steps.iter().filter(|(d, _)| *d).count();
+        // Accessibility and the fn key are Mac steps: Windows has neither.
+        let mac_only = |i: usize| cfg!(windows) && (i == 2 || i == 3);
+        let done = steps.iter().enumerate().filter(|(i, (d, _))| !mac_only(*i) && *d).count();
+        let total = (0..steps.len()).filter(|&i| !mac_only(i)).count();
         let setup_list = div()
             .flex()
             .flex_col()
-            .child(label(format!("Setup · {done} of {} done", steps.len())).pb_3())
+            .child(label(format!("Setup · {done} of {total} done")).pb_3())
             .child(step("s-model", model_ready, steps[0].1, model_detail, None))
             .child(step(
                 "s-mic",
@@ -1405,23 +1408,23 @@ impl Main {
                 },
                 (checks.mic == Mic::Denied).then_some(("Open Settings", setup::PANE_MICROPHONE)),
             ))
-            .child(step(
+            .when(cfg!(target_os = "macos"), |d| d.child(step(
                 "s-ax",
                 steps[2].0,
                 steps[2].1,
                 "Turn on Heyra in Privacy & Security.".into(),
                 Some(("Open Settings", setup::PANE_ACCESSIBILITY)),
-            ))
-            .child(step(
+            )))
+            .when(cfg!(target_os = "macos"), |d| d.child(step(
                 "s-fn",
                 steps[3].0,
                 steps[3].1,
                 "Set Press 🌐 key to Do nothing.".into(),
                 Some(("Keyboard", setup::PANE_KEYBOARD)),
-            ))
+            )))
             .child(step("s-take", steps[4].0, steps[4].1, format!("Hold {} in any text box and talk.", crate::hotkey::KEY), None));
         // In a card, like the groups on Settings.
-        (done < steps.len()).then(|| {
+        (done < total).then(|| {
             div().px(px(18.)).pt(px(16.)).pb(px(6.)).rounded(px(14.)).bg(rgb(p().panel)).border_1().border_color(rgb(p().hair)).child(setup_list)
         })
     }

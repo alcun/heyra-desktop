@@ -67,7 +67,7 @@ fn open_at(cx: &mut App, state: Shared, cmds: Sender<Cmd>, models_only: bool) {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some(if models_only { "Heyra" } else { "Welcome to Heyra" }.into()),
-                appears_transparent: true,
+                appears_transparent: cfg!(target_os = "macos"), // Windows keeps its own title bar: minimise, drag, close
                 traffic_light_position: Some(point(px(14.), px(14.))),
             }),
             is_resizable: false,
