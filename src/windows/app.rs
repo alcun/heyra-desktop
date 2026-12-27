@@ -76,7 +76,7 @@ pub fn run(_args: Vec<String>) {
         let state = state.clone();
         std::thread::spawn(move || worker::run(state, rx))
     };
-    let Some(tray) = Tray::new() else {
+    let Some(mut tray) = Tray::new() else {
         alert("Heyra couldn't put its icon in the notification area.");
         return;
     };
@@ -84,11 +84,21 @@ pub fn run(_args: Vec<String>) {
     let mut said = String::new();
     let mut held_at: Option<Instant> = None;
     let mut shown_model: Option<Option<&'static str>> = None;
+    let mut shown_mics: Option<(Vec<String>, Option<String>)> = None;
     loop {
         pump();
         match tray.poll() {
             Some(Action::Quit) => return,
             Some(Action::Login(on)) => login::set(on),
+            Some(Action::Sounds(on)) => {
+                sound::set_enabled(on);
+                store::save_settings(&store::Settings { sounds: on, ..store::load_settings() });
+            }
+            Some(Action::Mic(name)) => {
+                let _ = tx.send(Cmd::SetMic(name));
+                // A click toggles the item's own tick: put the ticks right again.
+                shown_mics = None;
+            }
             Some(Action::UseModel(id)) => {
                 let _ = tx.send(Cmd::UseModel(model::Choice::Listed(id)));
                 shown_model = None;
@@ -127,11 +137,17 @@ pub fn run(_args: Vec<String>) {
                 let _ = clipboard.set_text(text);
             }
         }
+        let mics: Vec<String> = s.devices.iter().map(|m| m.name.clone()).collect();
+        let chosen = s.mic.clone();
         let current = match &s.model {
             model::Choice::Listed(id) => Some(*id),
             model::Choice::Folder(_) => None,
         };
         drop(s);
+        if shown_mics.as_ref() != Some(&(mics.clone(), chosen.clone())) {
+            tray.show_mics(&mics, chosen.as_deref());
+            shown_mics = Some((mics, chosen));
+        }
         if shown_model != Some(current) {
             tray.show_model(current);
             shown_model = Some(current);
