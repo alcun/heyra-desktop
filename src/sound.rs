@@ -1,12 +1,15 @@
 //! The soft ticks when a take starts and ends: two tiny sounds made here and
-//! played with NSSound, so there are no sound files to ship.
+//! played with NSSound on the Mac and PlaySound on Windows, so there are no sound
+//! files to ship.
 
-#![allow(unexpected_cfgs)] // objc 0.2's macros check a cfg this crate doesn't declare
+#![cfg_attr(target_os = "macos", allow(unexpected_cfgs))] // objc 0.2's macros check a cfg this crate doesn't declare
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(target_os = "macos")]
 use cocoa::base::id;
+#[cfg(target_os = "macos")]
 use objc::{class, msg_send, sel, sel_impl};
 
 const RATE: u32 = 44_100;
@@ -18,20 +21,27 @@ pub enum Cue {
     Stop,
 }
 
-/// NSSound pointers, made once and kept for the life of the app.
+/// NSSound pointers on the Mac, WAV bytes on Windows: made once and kept for the life of the app.
 struct Sounds {
-    start: usize,
-    stop: usize,
+    start: Sound,
+    stop: Sound,
 }
+
+#[cfg(target_os = "macos")]
+type Sound = usize;
+#[cfg(windows)]
+type Sound = Vec<u8>;
 
 static SOUNDS: OnceLock<Sounds> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// The sounds switch in Settings.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
@@ -45,10 +55,15 @@ pub fn play(cue: Cue) {
         // A faint tap, then the lower thock just after it.
         stop: make(&wav(&mix(&[(0.0, 0.25, thock(600.0, 0.004, 0.03)), (0.045, 1.0, thock(300.0, 0.02, 0.15))]))),
     });
-    let sound = match cue {
-        Cue::Start => sounds.start,
-        Cue::Stop => sounds.stop,
-    } as id;
+    play_sound(match cue {
+        Cue::Start => &sounds.start,
+        Cue::Stop => &sounds.stop,
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn play_sound(sound: &Sound) {
+    let sound = *sound as id;
     if sound.is_null() {
         return;
     }
@@ -56,6 +71,13 @@ pub fn play(cue: Cue) {
         let _: () = msg_send![sound, stop];
         let _: () = msg_send![sound, play];
     }
+}
+
+/// Asynchronously, from memory: a new cue cuts off one still playing, as on the Mac.
+#[cfg(windows)]
+fn play_sound(sound: &Sound) {
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+    unsafe { PlaySoundW(sound.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
 }
 
 /// A felt mallet on hollow wood, kept small: a note with a faint overtone and
@@ -101,7 +123,12 @@ fn mix(parts: &[(f32, f32, Vec<f32>)]) -> Vec<f32> {
 /// Normalised 16-bit mono WAV bytes.
 fn wav(raw: &[f32]) -> Vec<u8> {
     let peak = raw.iter().fold(0f32, |m, x| m.max(x.abs()));
-    let samples = raw.iter().map(|x| (x / peak * 0.9 * i16::MAX as f32) as i16);
+    // NSSound takes a volume; PlaySound plays at full, so the samples are turned down instead.
+    #[cfg(target_os = "macos")]
+    let gain = 0.9;
+    #[cfg(windows)]
+    let gain = 0.9 * VOLUME;
+    let samples = raw.iter().map(|x| (x / peak * gain * i16::MAX as f32) as i16);
     let spec = hound::WavSpec { channels: 1, sample_rate: RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
     let mut wav = std::io::Cursor::new(Vec::new());
     let mut writer = hound::WavWriter::new(&mut wav, spec).expect("wav header");
@@ -112,6 +139,12 @@ fn wav(raw: &[f32]) -> Vec<u8> {
     wav.into_inner()
 }
 
+#[cfg(windows)]
+fn make(wav: &[u8]) -> Sound {
+    wav.to_vec()
+}
+
+#[cfg(target_os = "macos")]
 fn make(wav: &[u8]) -> usize {
     unsafe {
         let data: id = msg_send![class!(NSData), alloc];

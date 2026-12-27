@@ -6,7 +6,8 @@
   go, and the words are pasted where your cursor is, with your clipboard put back and
   the take kept out of Win+V history. It lives in the notification area, with Paste
   last take, Voice model, Start with Windows and Quit in its menu, and starts with
-  Windows unless you turn that off. No window, orb, sounds, settings or updates on
+  Windows unless you turn that off. The start and stop sounds play as on the Mac. No
+  window, orb, settings or updates on
   Windows yet. It can't type into windows run as
   administrator or games with anti-cheat.
 - On Windows, Heyra keeps its data, models and log in %APPDATA%\Heyra.

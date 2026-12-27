@@ -21,7 +21,6 @@ mod mics;
 mod paste;
 #[cfg_attr(windows, path = "windows/setup.rs")]
 mod setup;
-#[cfg_attr(windows, path = "windows/sound.rs")]
 mod sound;
 
 // The window, orb, tray, login item, updates and TING setup: macOS only for now.

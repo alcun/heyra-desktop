@@ -12,7 +12,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::tray::{Action, Tray};
 use crate::worker::{self, Cmd, Phase};
-use crate::{hotkey, login, model, paste, store};
+use crate::{hotkey, login, model, paste, sound, store};
 
 /// Two copies would both hear the key and both paste.
 fn already_running() -> bool {
@@ -48,6 +48,7 @@ pub fn run(_args: Vec<String>) {
     }
     let state = worker::new_state();
     let settings = store::load_settings();
+    sound::set_enabled(settings.sounds);
     // Write the model down now, so the default a first run starts with is still the
     // model on the next launch, as on the Mac.
     if settings.model.is_none() {
