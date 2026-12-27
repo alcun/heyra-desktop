@@ -1,0 +1,3 @@
+# sherpa-onnx's prebuilt static Windows libraries are built against the static CRT.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

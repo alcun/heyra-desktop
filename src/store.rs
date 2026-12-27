@@ -9,8 +9,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 pub fn dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let dir = PathBuf::from(home).join("Library/Application Support/Heyra");
+    #[cfg(windows)]
+    let dir = PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Heyra");
+    #[cfg(not(windows))]
+    let dir = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/Heyra");
     let _ = fs::create_dir_all(&dir);
     dir
 }

@@ -2964,6 +2964,7 @@ dependencies = [
  "tar",
  "tray-icon",
  "ureq 3.4.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

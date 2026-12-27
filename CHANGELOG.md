@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Heyra builds and runs on Windows, as an early console version: hold right Ctrl, talk
+  and let go, and the words are pasted where your cursor is, with your clipboard put
+  back and the take kept out of Win+V history. No window, orb, tray, sounds, settings,
+  open at login or updates on Windows yet. It can't type into windows run as
+  administrator or games with anti-cheat.
+- On Windows, Heyra keeps its data, models and log in %APPDATA%\Heyra.
+
 ## 0.6.1
 
 - ⌘Q quits Heyra and ⌘W closes the window. Before, neither key did anything.

@@ -3,33 +3,59 @@
 //! the speech model of the person's choosing. Nothing leaves it.
 
 mod engine;
-mod hotkey;
-mod login;
-mod mics;
-mod onboarding;
 mod model;
-mod gpu_orb;
-mod paste;
 mod record;
-mod setup;
-mod sound;
 mod store;
 mod ting;
-mod ting_setup;
-mod tray;
-mod ui;
-mod update;
 mod worker;
 
+// The same modules on both systems, each with its own file on Windows.
+#[cfg_attr(windows, path = "windows/hotkey.rs")]
+mod hotkey;
+#[cfg_attr(windows, path = "windows/mics.rs")]
+mod mics;
+#[cfg_attr(windows, path = "windows/paste.rs")]
+mod paste;
+#[cfg_attr(windows, path = "windows/setup.rs")]
+mod setup;
+#[cfg_attr(windows, path = "windows/sound.rs")]
+mod sound;
+
+// The window, orb, tray, login item, updates and TING setup: macOS only for now.
+#[cfg(target_os = "macos")]
+mod gpu_orb;
+#[cfg(target_os = "macos")]
+mod login;
+#[cfg(target_os = "macos")]
+mod onboarding;
+#[cfg(target_os = "macos")]
+mod ting_setup;
+#[cfg(target_os = "macos")]
+mod tray;
+#[cfg(target_os = "macos")]
+mod ui;
+#[cfg(target_os = "macos")]
+mod update;
+
+// Windows M1: no window yet, push-to-talk from a console.
+#[cfg(windows)]
+#[path = "windows/app.rs"]
+mod app;
+
+#[cfg(target_os = "macos")]
 use std::borrow::Cow;
+#[cfg(target_os = "macos")]
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
 use gpui::{actions, App, Application, KeyBinding};
 
+#[cfg(target_os = "macos")]
 actions!(heyra, [Quit, CloseWindow]);
 
 use engine::Transducer;
+#[cfg(target_os = "macos")]
 use worker::{Cmd, Phase};
 
 /// `heyra --file clip.wav` prints a transcript: a quick check of the engine.
@@ -109,6 +135,7 @@ fn transcribe_file(path: &str) {
 }
 
 /// `heyra --preview-orb`: the orb alone with a fake voice, for design work.
+#[cfg(target_os = "macos")]
 fn preview_orb(state: worker::Shared) {
     {
         let state = state.clone();
@@ -146,6 +173,7 @@ fn preview_orb(state: worker::Shared) {
 
 /// Eases the voice and integrates the orb's clocks, then draws a frame.
 /// Talking winds the shells up; writing releases them outward.
+#[cfg(target_os = "macos")]
 struct OrbDriver {
     overlay: Option<gpu_orb::Overlay>,
     last: std::time::Instant,
@@ -157,6 +185,7 @@ struct OrbDriver {
 }
 
 /// The app bundle this is running from, if a different version has been put in its place.
+#[cfg(target_os = "macos")]
 fn replaced_bundle() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let app = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"))?.to_path_buf();
@@ -168,19 +197,25 @@ fn replaced_bundle() -> Option<std::path::PathBuf> {
 }
 
 /// How long the pointer rests on the dot before "Dictate fn" shows.
+#[cfg(target_os = "macos")]
 const HOVER_TIP_AFTER: Duration = Duration::from_millis(250);
 
 /// How long a take with nowhere to go is offered to copy.
+#[cfg(target_os = "macos")]
 const HELD_FOR: Duration = Duration::from_secs(12);
 
 /// How long a toast stays above the dot.
+#[cfg(target_os = "macos")]
 const TOAST_FOR: Duration = Duration::from_secs(3);
 
 /// Size of the resting dot, as a fraction of the full orb.
+#[cfg(target_os = "macos")]
 const IDLE_SCALE: f32 = 0.12;
 /// Size of the dot under the pointer.
+#[cfg(target_os = "macos")]
 const HOVER_SCALE: f32 = 0.3;
 
+#[cfg(target_os = "macos")]
 impl OrbDriver {
     fn new() -> Self {
         gpu_orb::ORB_TOP.store(store::load_settings().orb_top, std::sync::atomic::Ordering::Relaxed);
@@ -237,6 +272,7 @@ impl OrbDriver {
 
 /// A menu bar app with no window open is still working: macOS mustn't close it as idle.
 #[allow(unexpected_cfgs)]
+#[cfg(target_os = "macos")]
 fn keep_running() {
     use cocoa::base::id;
     use cocoa::foundation::NSString;
@@ -275,6 +311,7 @@ fn main() {
         println!("ok");
         return;
     }
+    #[cfg(target_os = "macos")]
     if args.len() == 4 && args[1] == "--orb-png" {
         // `heyra --orb-png out.png <voice 0..1 | writing>`: one GPU orb frame, timed.
         let gpu = gpu_orb::Gpu::new().expect("metal");
@@ -305,6 +342,7 @@ fn main() {
         image::RgbaImage::from_raw(size as u32, size as u32, px).unwrap().save(&args[2]).unwrap();
         return;
     }
+    #[cfg(target_os = "macos")]
     if (args.len() == 4 || args.len() == 5) && args[1] == "--orb-frames" {
         // `heyra --orb-frames <dir> <count> [clear]`: one seamless loop of the orb for the
         // README, on the page's graphite or, with `clear`, on transparency. The shader
@@ -382,6 +420,15 @@ fn main() {
         return;
     }
 
+    #[cfg(target_os = "macos")]
+    run_app(args);
+    #[cfg(windows)]
+    app::run(args);
+}
+
+/// The app itself: the window, the orb, the tray and push-to-talk.
+#[cfg(target_os = "macos")]
+fn run_app(args: Vec<String>) {
     let state = worker::new_state();
     // `heyra --preview-words`: the app as usual, with the words box up, two lines' worth.
     if args.iter().any(|a| a == "--preview-words") {

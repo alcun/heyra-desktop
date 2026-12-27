@@ -82,6 +82,7 @@ pub fn default() -> &'static Model {
 }
 
 /// The Mac's first preferred language, such as "en-GB".
+#[cfg(target_os = "macos")]
 fn first_language() -> Option<String> {
     use core_foundation::array::{CFArray, CFArrayRef};
     use core_foundation::base::TCFType;
@@ -97,6 +98,15 @@ fn first_language() -> Option<String> {
         CFArray::wrap_under_create_rule(array)
     };
     languages.iter().next().map(|l| l.to_string())
+}
+
+/// Windows' display language, such as "en-GB".
+#[cfg(windows)]
+fn first_language() -> Option<String> {
+    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+    let mut buf = [0u16; 85];
+    let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+    (len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
 }
 
 pub fn by_id(id: &str) -> Option<&'static Model> {
@@ -383,7 +393,7 @@ impl Model {
             return Err(e);
         }
         let aside = dir.join(format!(".unpacking-{}-{}", std::process::id(), DOWNLOADS.fetch_add(1, Ordering::Relaxed)));
-        let placed = unpack(&partial, &aside).and_then(|()| self.place(&aside.join(self.dir), dir)).map_err(Failure::Other);
+        let placed = unpack(&file, &aside).and_then(|()| self.place(&aside.join(self.dir), dir)).map_err(Failure::Other);
         let _ = fs::remove_dir_all(&aside);
         if placed.is_ok() {
             let _ = fs::remove_file(&partial);
@@ -452,7 +462,7 @@ fn clear_leftovers(dir: &Path) {
     let alive = |name: &str| {
         // `.unpacking-<pid>-<n>` or `<model>.<pid>-<n>.partial`
         let pid = name.trim_start_matches(".unpacking-").rsplit('.').find_map(|part| part.split('-').next()?.parse::<i32>().ok());
-        pid.is_some_and(|pid| unsafe { libc::kill(pid, 0) } == 0)
+        pid.is_some_and(process_alive)
     };
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -479,6 +489,38 @@ fn open_locked(path: &Path) -> Option<fs::File> {
     Some(file)
 }
 
+#[cfg(unix)]
+fn process_alive(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+#[cfg(windows)]
+fn process_alive(pid: i32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32);
+        if process.is_null() {
+            return false;
+        }
+        let mut code = 0;
+        let ok = GetExitCodeProcess(process, &mut code);
+        CloseHandle(process);
+        ok != 0 && code == STILL_ACTIVE as u32
+    }
+}
+
+#[cfg(windows)]
+fn free_mb(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let path: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0u64;
+    let ok = unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+    (ok != 0).then(|| free / 1_000_000)
+}
+
+#[cfg(unix)]
 fn free_mb(dir: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
@@ -592,8 +634,11 @@ fn fetch(url: &str, file: &fs::File, cancel: &AtomicBool, on: &impl Fn(Progress)
     Ok(())
 }
 
-fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
-    let file = fs::File::open(archive).map_err(|e| e.to_string())?;
+/// From the download's own handle: it holds the lock, and on Windows a lock keeps
+/// every other handle from reading the file.
+fn unpack(archive: &fs::File, into: &Path) -> Result<(), String> {
+    let mut file = archive.try_clone().map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     tar::Archive::new(bzip2::read::BzDecoder::new(file))
         .unpack(into)
         .map_err(|e| format!("couldn't unpack the model: {e}"))
