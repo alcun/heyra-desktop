@@ -314,6 +314,12 @@ impl Mute {
     }
 }
 
+/// The app the last take was pasted into, and when: a take that follows it there soon
+/// after is spaced from it. Cleared by a take that pressed Enter.
+static LAST_PASTE: Mutex<Option<(Option<String>, Instant)>> = Mutex::new(None);
+/// How soon a take has to come to count as following on from the last.
+const FOLLOW_ON: Duration = Duration::from_secs(120);
+
 /// Stop recording, transcribe the take and keep it in History; paste it unless `paste` is off.
 fn finish(state: &Shared, engine: &crate::engine::Shared, ahead: Option<Ahead>, recorder: &Recorder, paste: bool, mute: &mut Mute) {
     let samples = recorder.end();
@@ -374,9 +380,16 @@ fn finish(state: &Shared, engine: &crate::engine::Shared, ahead: Option<Ahead>, 
             s.draft_until = None;
         } else if paste {
             let app = crate::paste::frontmost_name();
-            match crate::paste::paste(&text) {
+            // Following on from the last take in the same app: a space between them.
+            let follows = LAST_PASTE.lock().unwrap().as_ref().is_some_and(|(last, at)| {
+                app.is_some() && *last == app && at.elapsed() < FOLLOW_ON
+            });
+            let starts_with_mark = text.starts_with(|c: char| ".,!?;:)".contains(c));
+            let pasted = if follows && !starts_with_mark { format!(" {text}") } else { text.clone() };
+            match crate::paste::paste(&pasted) {
                 Ok(()) => {
                     store::log("pasted");
+                    *LAST_PASTE.lock().unwrap() = (!enter && !text.ends_with('\n')).then(|| (app.clone(), Instant::now()));
                     went_into = app;
                 }
                 Err(e) => store::log(&format!("paste failed: {e}")),

@@ -7,9 +7,10 @@
   the take kept out of Win+V history. It lives in the notification area, with Paste
   last take, Voice model, Start with Windows and Quit in its menu, and starts with
   Windows unless you turn that off. The start and stop sounds play as on the Mac. No
-  window, orb, settings or updates on
-  Windows yet. It can't type into windows run as
+  window, orb, settings or updates on Windows yet. It can't type into windows run as
   administrator or games with anti-cheat.
+- A take that follows another in the same app within two minutes is pasted with a
+  space before it, so takes no longer run together.
 - On Windows, Heyra keeps its data, models and log in %APPDATA%\Heyra.
 
 ## 0.6.1
