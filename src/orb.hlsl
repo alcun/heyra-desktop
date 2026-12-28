@@ -1,4 +1,4 @@
-// The orb's shader for Windows: the Metal one in gpu_orb.rs, line for line. Change both.
+// The orb's shader for Windows: the Metal one in gpu_orb.rs, step for step. Change both.
 
 cbuffer U : register(b0) {
     float2 res;
@@ -11,7 +11,8 @@ cbuffer U : register(b0) {
 };
 
 float4 vs(uint id : SV_VertexID) : SV_Position {
-    float2 p = float2((id << 1) & 2, id & 2);
+    // Clockwise, or Direct3D takes it for the back of a surface and draws nothing.
+    float2 p = float2(id & 2, (id << 1) & 2);
     return float4(p * 2.0 - 1.0, 0.0, 1.0);
 }
 

@@ -2628,9 +2628,9 @@ pub fn fade(window: &Window, visible: bool) {
 /// Clicks go to whatever is under it, or, `on` false, to it.
 #[cfg(windows)]
 fn click_through(window: &Window, on: bool) {
-    use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_TRANSPARENT};
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_TRANSPARENT};
     let Some(hwnd) = native(window) else { return };
-    let through = (WS_EX_LAYERED | WS_EX_TRANSPARENT).0 as isize;
+    let through = WS_EX_TRANSPARENT.0 as isize;
     unsafe {
         let now = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let then = if on { now | through } else { now & !through };
@@ -2669,7 +2669,9 @@ fn float(window: &Window, bounds: Bounds<gpui::Pixels>) {
     let pixels = |p: gpui::Pixels| (f32::from(p) * scale).round() as i32;
     unsafe {
         SetWindowLongPtrW(hwnd, GWL_STYLE, WS_POPUP.0 as isize);
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE.0 as isize);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | (WS_EX_NOACTIVATE | WS_EX_LAYERED).0 as isize);
+        // Layered, so `click_through` works; a layered window shows nothing until this.
+        let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
         let flags = SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW;
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), pixels(bounds.origin.x), pixels(bounds.origin.y), pixels(bounds.size.width), pixels(bounds.size.height), flags);
     }
