@@ -1,5 +1,5 @@
 //! The soft ticks when a take starts and ends: two tiny sounds made here and
-//! played with NSSound on the Mac and PlaySound on Windows, so there are no sound
+//! played with NSSound on the Mac and PlaySound on Windows (a player on Linux), so there are no sound
 //! files to ship.
 
 #![cfg_attr(target_os = "macos", allow(unexpected_cfgs))] // objc 0.2's macros check a cfg this crate doesn't declare
@@ -21,7 +21,7 @@ pub enum Cue {
     Stop,
 }
 
-/// NSSound pointers on the Mac, WAV bytes on Windows: made once and kept for the life of the app.
+/// NSSound pointers on the Mac, WAV bytes on Windows, files on Linux: made once and kept for the life of the app.
 struct Sounds {
     start: Sound,
     stop: Sound,
@@ -31,17 +31,17 @@ struct Sounds {
 type Sound = usize;
 #[cfg(windows)]
 type Sound = Vec<u8>;
+#[cfg(target_os = "linux")]
+type Sound = std::path::PathBuf;
 
 static SOUNDS: OnceLock<Sounds> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// The sounds switch in Settings.
-#[cfg_attr(windows, allow(dead_code))]
 pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
 }
 
-#[cfg_attr(windows, allow(dead_code))]
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
@@ -78,6 +78,19 @@ fn play_sound(sound: &Sound) {
 fn play_sound(sound: &Sound) {
     use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
     unsafe { PlaySoundW(sound.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
+}
+
+/// With whichever player the desktop has.
+#[cfg(target_os = "linux")]
+fn play_sound(sound: &Sound) {
+    let sound = sound.clone();
+    std::thread::spawn(move || {
+        for player in ["pw-play", "paplay", "aplay"] {
+            if std::process::Command::new(player).arg(&sound).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()) {
+                return;
+            }
+        }
+    });
 }
 
 /// A felt mallet on hollow wood, kept small: a note with a faint overtone and
@@ -126,7 +139,7 @@ fn wav(raw: &[f32]) -> Vec<u8> {
     // NSSound takes a volume; PlaySound plays at full, so the samples are turned down instead.
     #[cfg(target_os = "macos")]
     let gain = 0.9;
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     let gain = 0.9 * VOLUME;
     let samples = raw.iter().map(|x| (x / peak * gain * i16::MAX as f32) as i16);
     let spec = hound::WavSpec { channels: 1, sample_rate: RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
@@ -137,6 +150,14 @@ fn wav(raw: &[f32]) -> Vec<u8> {
     }
     writer.finalize().expect("wav finish");
     wav.into_inner()
+}
+
+/// A file, for the player to read.
+#[cfg(target_os = "linux")]
+fn make(wav: &[u8]) -> Sound {
+    let file = crate::store::dir().join(format!("sound-{}.wav", wav.len()));
+    let _ = std::fs::write(&file, wav);
+    file
 }
 
 #[cfg(windows)]

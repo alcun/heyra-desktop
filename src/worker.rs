@@ -314,6 +314,9 @@ impl Mute {
     }
 }
 
+/// How soon after push-to-talk another key means a shortcut, not talking.
+const SHORTCUT: Duration = Duration::from_secs(1);
+
 /// The app the last take was pasted into, and when: a take that follows it there soon
 /// after is spaced from it. Cleared by a take that pressed Enter.
 static LAST_PASTE: Mutex<Option<(Option<String>, Instant)>> = Mutex::new(None);
@@ -579,7 +582,9 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
                 recorder.end();
                 ready(&state);
             }
-            Cmd::Key(Key::Cancel) if recording && !hands_free => {
+            // A shortcut using the key (fn and an arrow, Ctrl+C) follows straight after it. Later
+            // than that it's a stray press, and mustn't throw away what was said: Esc does that.
+            Cmd::Key(Key::Cancel) if recording && !hands_free && pressed_at.elapsed() < SHORTCUT => {
                 recording = false;
                 recorder.end();
                 ready(&state);

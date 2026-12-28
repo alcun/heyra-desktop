@@ -20,6 +20,7 @@ use crate::model::{self, Choice};
 /// Folder picks so far: a check that finishes after a later pick is ignored.
 static FOLDER_PICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 use crate::store;
+use crate::update::Status;
 use crate::worker::{Cmd, KEEP_MIC_READY, MUTE_WHILE_TALKING, Phase, SHOW_WORDS, Shared};
 use std::sync::atomic::Ordering;
 
@@ -86,12 +87,12 @@ pub fn is_light() -> bool {
     }
 }
 
-/// The palette in use.
 /// What this computer is called in the words: "on this Mac", "on this PC".
-pub const MACHINE: &str = if cfg!(windows) { "PC" } else { "Mac" };
+pub const MACHINE: &str = if cfg!(target_os = "macos") { "Mac" } else { "PC" };
 /// The microphone the system itself is set to use.
-pub const SYSTEM_MIC: &str = if cfg!(windows) { "Same as Windows" } else { "Same as the Mac" };
+pub const SYSTEM_MIC: &str = if cfg!(target_os = "macos") { "Same as the Mac" } else if cfg!(windows) { "Same as Windows" } else { "Same as the system" };
 
+/// The palette in use.
 pub fn p() -> &'static Palette {
     if is_light() { &LIGHT } else { &DARK }
 }
@@ -842,7 +843,11 @@ impl Main {
         self.ticks = self.ticks.wrapping_add(1);
         if self.ticks.is_multiple_of(60) {
             self.refetch(cx);
-            MAC_LIGHT.store(mac_is_light(), Ordering::Relaxed);
+            #[cfg(not(target_os = "linux"))]
+            let light = mac_is_light();
+            #[cfg(target_os = "linux")]
+            let light = matches!(cx.window_appearance(), gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight);
+            MAC_LIGHT.store(light, Ordering::Relaxed);
         }
         let seen = self.signature();
         let orb_due = self.page == Page::Home && self.orb_drifting && self.orb_drawn.elapsed() >= ORB_DRIFT;
@@ -894,6 +899,7 @@ impl Main {
         }
         (crate::hotkey::recording(), crate::hotkey::button().map(crate::hotkey::name)).hash(&mut h);
         (crate::sound::enabled(), KEEP_MIC_READY.load(Ordering::Relaxed), MUTE_WHILE_TALKING.load(Ordering::Relaxed), SHOW_WORDS.load(Ordering::Relaxed), is_light()).hash(&mut h);
+        crate::update::status().hash(&mut h);
         h.finish()
     }
 
@@ -1382,16 +1388,16 @@ impl Main {
             None => "Loading…".to_string(),
         };
         let steps = [
-            (model_ready, if cfg!(windows) { "Speech model on this PC" } else { "Speech model on this Mac" }),
+            (model_ready, if cfg!(target_os = "macos") { "Speech model on this Mac" } else { "Speech model on this PC" }),
             (checks.mic == Mic::Allowed, "Microphone"),
-            (checks.accessibility, "Accessibility"),
+            (checks.accessibility, if cfg!(target_os = "linux") { "Keyboard access" } else { "Accessibility" }),
             (checks.fn_free, "fn key"),
             (count > 0, "First take"),
         ];
-        // Accessibility and the fn key are Mac steps: Windows has neither.
-        let mac_only = |i: usize| cfg!(windows) && (i == 2 || i == 3);
-        let done = steps.iter().enumerate().filter(|(i, (d, _))| !mac_only(*i) && *d).count();
-        let total = (0..steps.len()).filter(|&i| !mac_only(i)).count();
+        // Windows needs no permission for the keyboard, and only the Mac has an fn key.
+        let skipped = |i: usize| (i == 2 && cfg!(windows)) || (i == 3 && !cfg!(target_os = "macos"));
+        let done = steps.iter().enumerate().filter(|(i, (d, _))| !skipped(*i) && *d).count();
+        let total = (0..steps.len()).filter(|&i| !skipped(i)).count();
         let setup_list = div()
             .flex()
             .flex_col()
@@ -1408,12 +1414,12 @@ impl Main {
                 },
                 (checks.mic == Mic::Denied).then_some(("Open Settings", setup::PANE_MICROPHONE)),
             ))
-            .when(cfg!(target_os = "macos"), |d| d.child(step(
+            .when(!skipped(2), |d| d.child(step(
                 "s-ax",
                 steps[2].0,
                 steps[2].1,
-                "Turn on Heyra in Privacy & Security.".into(),
-                Some(("Open Settings", setup::PANE_ACCESSIBILITY)),
+                if cfg!(target_os = "linux") { "Lets Heyra hear right Ctrl and paste." } else { "Turn on Heyra in Privacy & Security." }.into(),
+                Some((if cfg!(target_os = "linux") { "Allow" } else { "Open Settings" }, setup::PANE_ACCESSIBILITY)),
             )))
             .when(cfg!(target_os = "macos"), |d| d.child(step(
                 "s-fn",
@@ -1481,9 +1487,7 @@ impl Main {
             ],
             Some(talk_footer.into()),
         );
-        let dictation = group(
-            Some("Dictation"),
-            vec![
+        let mut dictation = vec![
                 switch("ready", "Keep mic open", KEEP_MIC_READY.load(Ordering::Relaxed), |on| {
                     KEEP_MIC_READY.store(on, Ordering::Relaxed);
                     store::save_settings(&store::Settings { keep_mic_ready: on, ..store::load_settings() });
@@ -1507,9 +1511,12 @@ impl Main {
                     }, cx);
                     self.dropdown("orb-spot", "Orb", names[top as usize].into(), None, items, cx)
                 },
-            ],
-            None,
-        );
+        ];
+        // No control over the volume on Windows yet, and only the Mac has the orb.
+        if !cfg!(target_os = "macos") {
+            dictation.truncate(if cfg!(windows) { 1 } else { 2 });
+        }
+        let dictation = group(Some("Dictation"), dictation, None);
 
         // FX mic, only when there's one to talk about.
         let fx = (ting_heard || disk.is_some() || note.is_some()).then(|| {
@@ -1570,9 +1577,7 @@ impl Main {
             None,
         );
 
-        let output = group(
-            Some("Output"),
-            vec![
+        let mut output = vec![
                 switch("words", "Live preview", SHOW_WORDS.load(Ordering::Relaxed), |on| {
                     SHOW_WORDS.store(on, Ordering::Relaxed);
                     store::save_settings(&store::Settings { show_words: on, ..store::load_settings() });
@@ -1581,9 +1586,12 @@ impl Main {
                     crate::sound::set_enabled(on);
                     store::save_settings(&store::Settings { sounds: on, ..store::load_settings() });
                 }),
-            ],
-            None,
-        );
+        ];
+        // The words show above the orb.
+        if !cfg!(target_os = "macos") {
+            output.remove(0);
+        }
+        let output = group(Some("Output"), output, None);
 
         div()
             .flex()
@@ -1750,7 +1758,8 @@ impl Main {
         rows.push(
             action("data", "Open data folder")
                 .on_click(|_, _, _| {
-                    let _ = std::process::Command::new("open").arg(store::dir()).spawn();
+                    let open = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer.exe" } else { "xdg-open" };
+                    let _ = std::process::Command::new(open).arg(store::dir()).spawn();
                 })
                 .into_any_element(),
         );
@@ -1948,7 +1957,7 @@ impl Render for Main {
                         Phase::Listening => "Listening",
                         Phase::Transcribing => "Writing",
                         Phase::Loading => "Loading",
-                        Phase::Ready => if cfg!(windows) { "Ready · right Ctrl" } else { "Ready · fn" },
+                        Phase::Ready => if cfg!(target_os = "macos") { "Ready · fn" } else { "Ready · right Ctrl" },
                         Phase::Error => "Check Home",
                     }).opacity(shown)))
                     .child(label(short(&mic, 17)).text_color(rgb(p().dim)).whitespace_nowrap().opacity(shown))
@@ -1961,17 +1970,25 @@ impl Render for Main {
                             .gap_2()
                             .opacity(shown)
                             .child(label(concat!("v", env!("CARGO_PKG_VERSION"))).text_color(rgb(p().dim)))
-                            // Updates follow the Mac's releases: not on Windows yet.
-                            .when(cfg!(target_os = "macos"), |d| {
+                            .child({
                                 let state = self.state.clone();
-                                d.child(
-                                    div()
-                                        .id("check-updates")
-                                        .cursor_pointer()
-                                        .child(label("Check for updates").text_color(rgb(p().slate)))
-                                        .hover(|d| d.opacity(0.7))
-                                        .on_click(move |_, _, _| crate::update::check_now(state.clone())),
-                                )
+                                let status = crate::update::status();
+                                let (text, colour) = match &status {
+                                    Status::Unknown => ("Check for updates".to_string(), p().slate),
+                                    Status::Checking => ("Checking…".into(), p().dim),
+                                    Status::Current => ("Up to date".into(), p().slate),
+                                    Status::Offline => ("Couldn't check".into(), p().slate),
+                                    Status::Newer(v) => (format!("Get {v}"), p().gold),
+                                };
+                                div()
+                                    .id("check-updates")
+                                    .cursor_pointer()
+                                    .child(label(text).text_color(rgb(colour)))
+                                    .hover(|d| d.opacity(0.7))
+                                    .on_click(move |_, _, cx| match &status {
+                                        Status::Newer(_) => cx.open_url(crate::update::DOWNLOAD),
+                                        _ => crate::update::check_now(state.clone()),
+                                    })
                             }),
                     ),
             );
@@ -2612,7 +2629,7 @@ impl Render for Hotspot {
     }
 }
 
-// Windows: the floating pieces around the orb only open once there's an orb, so these
+// Windows and Linux: the floating pieces around the orb only open once there's an orb, so these
 // can wait for it; dark or light follows Windows' app setting.
 
 /// Is Windows set to light mode for apps?
@@ -2629,17 +2646,17 @@ fn mac_is_light() -> bool {
     status == 0 && value == 1
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub fn fade(_window: &Window, _visible: bool) {}
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub fn hand_cursor(_on: bool) {}
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 fn click_through(_window: &Window) {}
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub fn give_back_keyboard(_window: &Window) {}
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 fn no_shadow(_window: &Window) {}

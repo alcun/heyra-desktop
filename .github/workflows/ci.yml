@@ -1,9 +1,11 @@
 name: CI
 
-# Every system builds on every push, so a change for one can't break another unnoticed.
+# Every system builds and packages on every push, so a change for one can't break another
+# unnoticed. release.sh publishes the Windows and Linux files made here; the Mac's are
+# signed and notarized on Al's Mac.
 on:
   push:
-    branches: [main, windows-m1]
+    branches: [main, windows-m1, release-prep]
   pull_request:
   workflow_dispatch:
 
@@ -15,18 +17,62 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: mac, os: macos-15 }
-          - { name: windows, os: windows-2025 }
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release --locked
+      # Signed ad hoc: checks that the packaging works, not for publishing.
+      - run: HEYRA_SIGN=- ./bundle.sh && ./packaging/dmg.sh
+
+  windows:
+    runs-on: windows-2022
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release --locked
       - run: cargo build --release --locked
+      - name: Installer
+        shell: bash
+        run: |
+          version=$(awk -F'"' '/^version/ {print $2; exit}' Cargo.toml)
+          iscc=$(cygpath -m "$PROGRAMFILES (x86)/Inno Setup 6/ISCC.exe")
+          [ -f "$iscc" ] || choco install innosetup --no-progress -y
+          MSYS_NO_PATHCONV=1 "$iscc" "/DVersion=$version" 'packaging\heyra.iss'
+      - name: Install, start, uninstall
+        shell: pwsh
+        run: |
+          Start-Process target\package\HeyraSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Heyra\heyra.exe"
+          if (-not (Test-Path $exe)) { throw 'not installed' }
+          & "$env:LOCALAPPDATA\Programs\Heyra\unins000.exe" /VERYSILENT | Out-Null
+          Start-Sleep 5
+          if (Test-Path $exe) { throw 'not uninstalled' }
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: target/package/HeyraSetup.exe, if-no-files-found: error }
+
+  linux:
+    # The oldest runner, so the file runs on older systems too.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev xvfb mesa-vulkan-drivers dbus-x11
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - run: ./packaging/appimage.sh
+      - name: Start it
+        run: |
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          timeout --preserve-status 25 dbus-run-session xvfb-run -a target/package/Heyra.AppImage || code=$?
+          cat ~/.local/share/heyra/*.log || true
+          # 143: still running when it was told to stop.
+          [ "${code:-0}" = 143 ]
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: target/package/Heyra.AppImage, if-no-files-found: error }

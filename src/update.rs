@@ -2,9 +2,10 @@
 //! Heyra asks GitHub for the latest release. If it's newer and Heyra came from
 //! Homebrew, it runs `brew upgrade` itself; Homebrew swaps the app, and Heyra notices
 //! and restarts into it at rest (see `replaced_bundle` in main.rs). Installed some
-//! other way, it says once that the new version is out.
+//! other way, it says so once above the dot, and the sidebar links to the download.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::store;
@@ -12,6 +13,28 @@ use crate::worker::Shared;
 
 const RELEASES: &str = "https://api.github.com/repos/alcun/heyra-desktop/releases/latest";
 const CASK: &str = "alcun/tap/heyra";
+/// Where the sidebar sends someone to get it.
+pub const DOWNLOAD: &str = "https://github.com/alcun/heyra-desktop/releases/latest";
+
+/// What the last check found, for the sidebar.
+#[derive(Clone, PartialEq, Hash)]
+pub enum Status {
+    Unknown,
+    Checking,
+    Current,
+    Offline,
+    Newer(String),
+}
+
+static STATUS: Mutex<Status> = Mutex::new(Status::Unknown);
+
+pub fn status() -> Status {
+    STATUS.lock().unwrap().clone()
+}
+
+fn found(status: Status) {
+    *STATUS.lock().unwrap() = status;
+}
 
 pub fn start(state: Shared) {
     std::thread::spawn(move || {
@@ -29,16 +52,25 @@ pub fn check_now(state: Shared) {
         let say = |title: &str, text: String| {
             state.lock().unwrap().toast = Some((title.into(), text, Instant::now()));
         };
+        found(Status::Checking);
         match latest() {
-            None => say("Update", "Couldn't reach GitHub".into()),
+            None => {
+                found(Status::Offline);
+                say("Update", "Couldn't reach GitHub".into())
+            },
             Some(latest) if !newer(&latest, env!("CARGO_PKG_VERSION")) => {
+                found(Status::Current);
                 say("Up to date", concat!("Heyra ", env!("CARGO_PKG_VERSION")).into())
             }
             Some(latest) if brew().is_some() => {
+                found(Status::Unknown);
                 say("Update", format!("Getting Heyra {latest}"));
                 upgrade(&state, latest);
             }
-            Some(latest) => say("Update", format!("Heyra {latest} is out")),
+            Some(latest) => {
+                found(Status::Newer(latest.clone()));
+                say("Update", format!("Heyra {latest} is out"))
+            }
         }
     });
 }
@@ -67,6 +99,7 @@ fn upgrade(state: &Shared, latest: String) {
         }
         // Not from Homebrew: say so once per version.
         None => {
+            found(Status::Newer(latest.clone()));
             let settings = store::load_settings();
             if settings.update_offered.as_deref() != Some(latest.as_str()) {
                 state.lock().unwrap().toast = Some(("Update".into(), format!("Heyra {latest} is out"), Instant::now()));

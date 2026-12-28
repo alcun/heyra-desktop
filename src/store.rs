@@ -11,7 +11,12 @@ use serde::{Deserialize, Serialize};
 pub fn dir() -> PathBuf {
     #[cfg(windows)]
     let dir = PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Heyra");
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    let dir = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"))
+        .join("heyra");
+    #[cfg(target_os = "macos")]
     let dir = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/Heyra");
     let _ = fs::create_dir_all(&dir);
     dir

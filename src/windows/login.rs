@@ -25,7 +25,7 @@ pub fn set(on: bool) {
     let status = unsafe {
         if on {
             let Ok(exe) = std::env::current_exe() else { return };
-            let value = wide(&format!("\"{}\"", exe.display()));
+            let value = wide(&format!("\"{}\" --background", exe.display()));
             RegSetKeyValueW(HKEY_CURRENT_USER, run.as_ptr(), name.as_ptr(), REG_SZ, value.as_ptr().cast(), (value.len() * 2) as u32)
         } else {
             RegDeleteKeyValueW(HKEY_CURRENT_USER, run.as_ptr(), name.as_ptr())

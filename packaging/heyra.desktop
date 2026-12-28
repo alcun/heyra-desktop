@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Heyra
+Comment=Hold right Ctrl, talk, let go: dictation that stays on your computer
+Exec=heyra
+Icon=heyra
+Terminal=false
+Categories=Utility;AudioVideo;Audio;

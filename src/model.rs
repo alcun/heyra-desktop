@@ -109,6 +109,14 @@ fn first_language() -> Option<String> {
     (len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
 }
 
+/// The locale, "en_GB.UTF-8", as "en-GB".
+#[cfg(target_os = "linux")]
+fn first_language() -> Option<String> {
+    let locale = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).ok()?;
+    let language = locale.split('.').next()?.replace('_', "-");
+    (language != "C" && language != "POSIX").then_some(language)
+}
+
 pub fn by_id(id: &str) -> Option<&'static Model> {
     ALL.into_iter().find(|m| m.id == id)
 }

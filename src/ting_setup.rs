@@ -25,9 +25,9 @@ pub fn is_set_up(disk: &Path) -> bool {
 
 /// Back up what's on the disk, copy the files and eject it. Returns the backup folder.
 pub fn set_up(disk: &Path) -> Result<PathBuf, String> {
-    let home = std::env::var("HOME").map_err(|_| "no home folder")?;
+    let home = std::env::home_dir().ok_or("no home folder")?;
     let stamp = chrono::Local::now().format("%Y-%m-%d %H.%M");
-    let backup = PathBuf::from(home).join("Documents").join(format!("FX mic backup {stamp}"));
+    let backup = home.join("Documents").join(format!("FX mic backup {stamp}"));
     std::fs::create_dir_all(&backup).map_err(|e| format!("backup folder: {e}"))?;
     for entry in std::fs::read_dir(disk).map_err(|e| format!("read the FX mic: {e}"))?.flatten() {
         let name = entry.file_name();

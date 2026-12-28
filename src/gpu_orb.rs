@@ -401,14 +401,14 @@ pub fn pointer() -> (f64, f64) {
     }
 }
 
-// Windows: no orb yet. Everything that shows it already copes with there being none.
-#[cfg(windows)]
+// Windows and Linux: no orb yet. Everything that shows it already copes with there being none.
+#[cfg(not(target_os = "macos"))]
 pub struct Gpu;
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 impl Gpu {
     pub fn new() -> Result<Self, String> {
-        Err("the orb isn't on Windows yet".into())
+        Err("the orb isn't on this system yet".into())
     }
 
     pub fn snapshot(&self, _size: u64, _u: &Uniforms) -> Vec<u8> {
@@ -416,15 +416,15 @@ impl Gpu {
     }
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub struct Overlay {
     pub centre: (f64, f64),
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 impl Overlay {
     pub fn new() -> Result<Self, String> {
-        Err("the orb isn't on Windows yet".into())
+        Err("the orb isn't on this system yet".into())
     }
 
     pub fn place(&mut self, _top: bool) {}
@@ -436,8 +436,8 @@ impl Overlay {
     pub fn draw(&self, _u: Uniforms) {}
 }
 
-/// Only used to hover the orb, which Windows doesn't have yet.
-#[cfg(windows)]
+/// Only used to hover the orb, which only the Mac has.
+#[cfg(not(target_os = "macos"))]
 pub fn pointer() -> (f64, f64) {
     (f64::MIN, f64::MIN)
 }

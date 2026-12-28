@@ -166,7 +166,7 @@ fn keycap() -> gpui::Div {
         .text_color(rgb(CREAM))
         // The Mac's key has the globe on it; Windows' is plain.
         .children(cfg!(target_os = "macos").then(globe))
-        .child(if cfg!(windows) { "Right Ctrl" } else { "fn" })
+        .child(if cfg!(target_os = "macos") { "fn" } else { "Right Ctrl" })
 }
 
 /// One line of text, with "fn" shown as the key.
@@ -354,6 +354,12 @@ impl Render for Onboarding {
                     None,
                 ),
             },
+            Step::Access if cfg!(target_os = "linux") => (
+                "Keyboard access".into(),
+                "Lets Heyra hear fn and paste text.\nAsks for your password once. Any app you run can then read the keyboard too.".into(),
+                Some("Allow"),
+                Some("Skip"),
+            ),
             Step::Access => (
                 "Accessibility".into(),
                 "Needed to read fn and paste text.\nPrivacy & Security → Accessibility → Heyra.".into(),
@@ -398,7 +404,7 @@ impl Render for Onboarding {
             ),
             Step::Keep => (
                 "Done".into(),
-                format!("Takes are saved in History, on this {}.\nKey, model, mic: Settings.\nHeyra runs from the {}.", crate::ui::MACHINE, if cfg!(windows) { "notification area" } else { "menu bar" }),
+                format!("Takes are saved in History, on this {}.\nKey, model, mic: Settings.\nHeyra runs from the {}.", crate::ui::MACHINE, if cfg!(target_os = "macos") { "menu bar" } else if cfg!(windows) { "notification area" } else { "system tray" }),
                 Some("Done"),
                 None,
             ),
@@ -432,7 +438,7 @@ impl Render for Onboarding {
                     }
                 },
                 // macOS's own prompt once (it adds Heyra to the list); then the pane.
-                Step::Access if !this.asked_access => {
+                Step::Access if cfg!(target_os = "macos") && !this.asked_access => {
                     this.asked_access = true;
                     crate::hotkey::trusted(true);
                 }

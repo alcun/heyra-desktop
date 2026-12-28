@@ -12,24 +12,31 @@ mod store;
 mod ting;
 mod worker;
 
-// The same modules on both systems, each with its own file on Windows.
+// The same modules on every system, each with its own file on Windows and Linux.
 #[cfg_attr(windows, path = "windows/hotkey.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/hotkey.rs")]
 mod hotkey;
 #[cfg_attr(windows, path = "windows/mics.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/mics.rs")]
 mod mics;
 #[cfg_attr(windows, path = "windows/paste.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/paste.rs")]
 mod paste;
 #[cfg_attr(windows, path = "windows/setup.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/setup.rs")]
 mod setup;
 mod sound;
 
-// The orb draws with Metal, so on Windows it says there's none for now.
+// The orb draws with Metal, so elsewhere it says there's none for now.
 mod gpu_orb;
 #[cfg_attr(windows, path = "windows/login.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/login.rs")]
 mod login;
 mod onboarding;
 mod ting_setup;
+#[cfg_attr(target_os = "linux", path = "linux/tray.rs")]
 mod tray;
+mod tray_mark;
 mod ui;
 mod update;
 
@@ -40,6 +47,24 @@ use std::time::{Duration, Instant};
 use gpui::{actions, App, Application, KeyBinding};
 
 actions!(heyra, [Quit, CloseWindow]);
+
+/// What to open at the start.
+#[derive(Clone, Copy, PartialEq)]
+enum First {
+    Welcome,
+    Models,
+    Home,
+    /// Started by the system at login, or carrying on with its last window closed (Linux).
+    Nothing,
+}
+
+/// Quit was asked for: on Linux the app loop also ends when the last window closes.
+static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn quit(cx: &mut App) {
+    QUITTING.store(true, std::sync::atomic::Ordering::Relaxed);
+    cx.quit();
+}
 
 use engine::Transducer;
 use worker::{Cmd, Phase};
@@ -408,9 +433,10 @@ fn main() {
 
 /// The app itself: the window, the orb, the tray and push-to-talk.
 fn run_app(args: Vec<String>) {
-    // Two copies would both hear the key and both paste.
-    #[cfg(windows)]
+    // Two copies would both hear the key and both paste: the first one opens its window instead.
+    #[cfg(not(target_os = "macos"))]
     if already_running() {
+        let _ = std::fs::write(open_request(), "");
         return;
     }
     let state = worker::new_state();
@@ -458,8 +484,6 @@ fn run_app(args: Vec<String>) {
     if settings.last_version.as_deref() != Some(version) {
         store::save_settings(&store::Settings { last_version: Some(version.into()), ..store::load_settings() });
     }
-    // Updates come from the Mac's releases and Homebrew: not on Windows yet.
-    #[cfg(target_os = "macos")]
     update::start(state.clone());
     // Write the model down now, so the default a first run starts with is still the
     // model on the next launch (once onboarded, an unsaved choice reads as Parakeet).
@@ -477,8 +501,12 @@ fn run_app(args: Vec<String>) {
             while !hotkey::trusted(!asked) {
                 asked = true;
                 state.lock().unwrap().blocker = Some(
-                    "Heyra needs Accessibility to hear fn: System Settings → Privacy & Security → Accessibility → turn on Heyra."
-                        .into(),
+                    if cfg!(target_os = "linux") {
+                        "Heyra needs permission to hear right Ctrl and paste: press Allow under Keyboard access."
+                    } else {
+                        "Heyra needs Accessibility to hear fn: System Settings → Privacy & Security → Accessibility → turn on Heyra."
+                    }
+                    .into(),
                 );
                 std::thread::sleep(Duration::from_secs(2));
             }
@@ -521,14 +549,20 @@ fn run_app(args: Vec<String>) {
     }
 
     // First run from the app bundle: open at login, which Settings can turn off.
-    // On Windows there's no bundle to tell a build from the app, so the first run counts.
-    let in_bundle = cfg!(windows) || std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS"));
+    // Elsewhere there's no bundle, so anything but a build in target/ is the app.
+    let in_bundle = std::env::current_exe().is_ok_and(|p| {
+        if cfg!(target_os = "macos") { p.to_string_lossy().contains(".app/Contents/MacOS") } else { !p.components().any(|c| c.as_os_str() == "target") }
+    });
     sound::set_enabled(settings.sounds);
     if in_bundle && !settings.login_offered {
         login::set(true);
         store::save_settings(&store::Settings { login_offered: true, ..store::load_settings() });
     }
-    let app = Application::new().with_assets(ui::Icons);
+    // Moved or installed since: login opens this copy.
+    #[cfg(not(target_os = "macos"))]
+    if in_bundle && login::enabled() {
+        login::set(true);
+    }
     ui::APPEARANCE.store(
         match settings.appearance.as_deref() {
             Some("light") => 1,
@@ -537,6 +571,26 @@ fn run_app(args: Vec<String>) {
         },
         std::sync::atomic::Ordering::Relaxed,
     );
+    let first = if welcome {
+        First::Welcome
+    } else if new_models {
+        First::Models
+    } else if args.iter().any(|a| a == "--background") {
+        First::Nothing
+    } else {
+        First::Home
+    };
+    run_windows(state.clone(), tx.clone(), first);
+    // On Linux GPUI stops with the last window: carry on without one, in the tray.
+    #[cfg(target_os = "linux")]
+    while !QUITTING.load(std::sync::atomic::Ordering::Relaxed) {
+        run_windows(state.clone(), tx.clone(), First::Nothing);
+    }
+}
+
+/// The app loop: windows, orb and tray, until it's quit.
+fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
+    let app = Application::new().with_assets(ui::Icons);
     {
         // Clicking the Dock icon brings the main window back after it was closed.
         let state = state.clone();
@@ -553,9 +607,9 @@ fn run_app(args: Vec<String>) {
         // A menu bar app has no menus, so the usual keys are bound here.
         #[cfg(target_os = "macos")]
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-w", CloseWindow, None)]);
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new("ctrl-w", CloseWindow, None)]);
-        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &Quit, cx| quit(cx));
         cx.on_action(|_: &CloseWindow, cx| {
             // Deferred: during key dispatch GPUI holds the window, so updating it here fails.
             if let Some(w) = cx.active_window() {
@@ -572,16 +626,17 @@ fn run_app(args: Vec<String>) {
             Cow::Borrowed(include_bytes!("../assets/fonts/MartianMono-StdMd.ttf").as_slice()),
             Cow::Borrowed(include_bytes!("../assets/fonts/Outland-Bold.otf").as_slice()),
         ]);
-        if welcome {
-            onboarding::open(cx, state.clone(), tx.clone());
-            store::save_settings(&store::Settings { onboarded: true, ..store::load_settings() });
-        } else if new_models {
-            onboarding::open_models(cx, state.clone(), tx.clone());
-        } else {
-            ui::open_main(cx, state.clone(), tx.clone());
+        match first {
+            First::Welcome => {
+                onboarding::open(cx, state.clone(), tx.clone());
+                store::save_settings(&store::Settings { onboarded: true, ..store::load_settings() });
+            }
+            First::Models => onboarding::open_models(cx, state.clone(), tx.clone()),
+            First::Home => ui::open_main(cx, state.clone(), tx.clone()),
+            First::Nothing => {}
         }
         let tray = tray::Tray::new();
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         let mut tray_lit = false;
         let mut shown_model: Option<Option<&'static str>> = None;
         let main_state = state.clone();
@@ -729,7 +784,7 @@ fn run_app(args: Vec<String>) {
                             .arg("sleep 1; /usr/bin/open \"$0\"")
                             .arg(&app)
                             .spawn();
-                        cx.quit();
+                        quit(cx);
                     }
                     }
                     if words_closed.replace(false) {
@@ -796,6 +851,9 @@ fn run_app(args: Vec<String>) {
                         s.mic_go = true;
                     }
                     let open_from_dot = clicked.replace(false);
+                    // Heyra was opened again while running: show the window.
+                    #[cfg(not(target_os = "macos"))]
+                    let open_from_dot = open_from_dot || (frame.is_multiple_of(15) && std::fs::remove_file(open_request()).is_ok());
                     let action = tray.as_ref().and_then(|t| t.poll()).or(open_from_dot.then_some(tray::Action::Open));
                     match action {
                         Some(tray::Action::Open) => {
@@ -827,11 +885,11 @@ fn run_app(args: Vec<String>) {
                             // A click toggles the item's own tick: put the ticks right again.
                             shown_model = None;
                         }
-                        Some(tray::Action::Quit) => cx.quit(),
+                        Some(tray::Action::Quit) => quit(cx),
                         None => {}
                     }
-                    // No orb on Windows yet: the tray icon shows Heyra listening instead.
-                    #[cfg(windows)]
+                    // No orb on Windows or Linux yet: the tray icon shows Heyra listening instead.
+                    #[cfg(not(target_os = "macos"))]
                     if let Some(t) = &tray
                         && tray_lit != (phase == Phase::Listening)
                     {
@@ -866,6 +924,22 @@ fn run_app(args: Vec<String>) {
         .detach();
         cx.activate(true);
     });
+}
+
+/// Written by a second copy to ask the first for its window.
+#[cfg(not(target_os = "macos"))]
+fn open_request() -> std::path::PathBuf {
+    store::dir().join("open-window")
+}
+
+/// Another Heyra holds the lock already.
+#[cfg(target_os = "linux")]
+fn already_running() -> bool {
+    let Ok(file) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(store::dir().join("running.lock")) else { return false };
+    let taken = matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+    // Kept open for the life of the process, so the lock is too.
+    std::mem::forget(file);
+    taken
 }
 
 /// Another Heyra holds the name already.
