@@ -194,8 +194,13 @@ fn fail(state: &Shared, message: String) {
     s.message = message;
 }
 
+/// The named microphone, or the system default if that one won't open.
 fn open_mic(state: &Shared, name: Option<&str>) -> Option<Recorder> {
-    match Recorder::open(name) {
+    let opened = Recorder::open(name).or_else(|e| match name {
+        Some(_) => Recorder::open(None).map_err(|_| e),
+        None => Err(e),
+    });
+    match opened {
         Ok(recorder) => {
             let mut s = state.lock().unwrap();
             s.mic_in_use = recorder.device_name.clone();
@@ -689,9 +694,7 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
                     s.mic = name.clone();
                     s.ting_heard = false;
                 }
-                recorder = open_mic(&state, name.as_deref())
-                    .or_else(|| open_mic(&state, None))
-                    .unwrap_or_else(Recorder::silent);
+                recorder = open_mic(&state, name.as_deref()).unwrap_or_else(Recorder::silent);
                 mic_tried = Instant::now();
                 // The window keeps saying what's wrong until a microphone turns up.
                 if recorder.is_silent() {
