@@ -20,6 +20,9 @@ pub struct Model {
     /// Download size, for the list.
     pub mb: u32,
     sha256: &'static str,
+    /// A file only the current archive has: a copy without it is an older one, and is
+    /// replaced.
+    has: &'static str,
     /// Tried in order.
     sources: &'static [&'static str],
 }
@@ -29,10 +32,12 @@ pub const PARAKEET: Model = Model {
     name: "Parakeet v3",
     note: "25 languages",
     dir: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
-    mb: 487,
-    sha256: "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf",
+    mb: 488,
+    sha256: "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d",
+    // Archives before December 2026 dropped speech: sherpa-onnx issue 4509.
+    has: "encoder.int8.weights",
     sources: &[
-        "https://github.com/alcun/heyra-desktop/releases/download/model-parakeet-v3/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+        "https://github.com/alcun/heyra-desktop/releases/download/model-parakeet-v3/parakeet-v3-int8-2026-12-25.tar.bz2",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
     ],
 };
@@ -44,6 +49,7 @@ pub const BARK_CLEAN: Model = Model {
     dir: "underdog-bark-3.0-clean-int8",
     mb: 399,
     sha256: "2ef1a099b74a52cf28189b6f4bee407e8232065d4d615f6ecabcd687d66c2eb3",
+    has: "tokens.txt",
     sources: &["https://github.com/alcun/heyra-desktop/releases/download/model-bark-3.0-clean/underdog-bark-3.0-clean-int8.tar.bz2"],
 };
 
@@ -54,6 +60,7 @@ pub const FLUID: Model = Model {
     dir: "fluidvoice-fluid-speech-mini",
     mb: 312,
     sha256: "20caa640d57487093d6c4941a2f5261608d28f77f07c4ea90952b5efb9293a0c",
+    has: "tokens.txt",
     sources: &["https://github.com/alcun/heyra-desktop/releases/download/model-fluid-speech-mini/fluidvoice-fluid-speech-mini.tar.bz2"],
 };
 
@@ -64,6 +71,7 @@ pub const PARAKEET_V2: Model = Model {
     dir: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
     mb: 460,
     sha256: "157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad",
+    has: "tokens.txt",
     sources: &[
         "https://github.com/alcun/heyra-desktop/releases/download/model-parakeet-v2/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
@@ -284,26 +292,37 @@ fn models_dir() -> PathBuf {
 }
 
 impl Model {
-    /// Where it is, if it's already here.
-    pub fn find(&self) -> Option<PathBuf> {
+    fn places(&self) -> [PathBuf; 2] {
         let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
         [models_dir().join(self.dir), home.join(".local/share/heyra-local").join(self.dir)]
-            .into_iter()
-            .find(|d| files(d).is_ok())
     }
 
-    /// Move a freshly unpacked folder into place, replacing any broken copy.
+    fn is_current(&self, dir: &Path) -> bool {
+        files(dir).is_ok() && dir.join(self.has).exists()
+    }
+
+    /// Where it is, if it's already here.
+    pub fn find(&self) -> Option<PathBuf> {
+        self.places().into_iter().find(|d| self.is_current(d))
+    }
+
+    /// Move a freshly unpacked folder into place. An older or broken copy goes to the
+    /// unpacking folder, which is deleted next, and comes back if the new one can't go in.
     fn place(&self, unpacked: &Path, dir: &Path) -> Result<PathBuf, String> {
         files(unpacked).map_err(|_| "the model archive was missing files".to_string())?;
         let target = dir.join(self.dir);
+        let replaced = unpacked.with_file_name("replaced");
         if target.exists() {
             // Another download of the same model finished first: keep whichever is whole.
-            if files(&target).is_ok() {
+            if self.is_current(&target) {
                 return Ok(target);
             }
-            fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+            fs::rename(&target, &replaced).map_err(|e| format!("couldn't replace the old model: {e}"))?;
         }
-        fs::rename(unpacked, &target).map_err(|e| format!("couldn't put the model in place: {e}"))?;
+        fs::rename(unpacked, &target).map_err(|e| {
+            let _ = fs::rename(&replaced, &target);
+            format!("couldn't put the model in place: {e}")
+        })?;
         Ok(target)
     }
 
@@ -314,9 +333,15 @@ impl Model {
     }
 
     /// Download, verify and unpack, resuming and retrying by itself. `on` hears how it's
-    /// going; setting `cancel` stops it.
+    /// going; setting `cancel` stops it. With an older copy here, it tries once, and goes
+    /// on with that one if it can't.
     pub fn download(&self, cancel: &AtomicBool, on: impl Fn(Progress)) -> Result<PathBuf, Failure> {
-        self.download_from(self.sources, &models_dir(), cancel, on, &RETRY_WAITS)
+        let older = || self.places().into_iter().find(|d| files(d).is_ok());
+        let waits: &[u64] = if older().is_some() { &[] } else { &RETRY_WAITS };
+        match self.download_from(self.sources, &models_dir(), cancel, on, waits) {
+            Err(e) if e != Failure::Cancelled => older().ok_or(e),
+            got => got,
+        }
     }
 
     fn download_from(
@@ -437,7 +462,7 @@ impl Failure {
             Failure::Cancelled => "Cancelled.".into(),
             Failure::Network(reason) => format!("{reason} Try again when you're back online."),
             Failure::Unavailable => "This model isn't available to download right now.".into(),
-            Failure::NoSpace(0) => "Not enough space on this Mac.".into(),
+            Failure::NoSpace(0) => "Not enough disk space.".into(),
             Failure::NoSpace(mb) => format!("Not enough space: it needs about {mb} MB free."),
             Failure::Damaged => "The download arrived damaged twice. Try again later.".into(),
             Failure::Other(e) => format!("Couldn't download it: {e}"),
@@ -740,6 +765,26 @@ mod tests {
         super::clear_leftovers(&dir);
         assert!(!held.exists(), "a free stale partial was kept");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An older copy isn't the current one, and a new download takes its place.
+    #[test]
+    fn an_older_copy_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("heyra-older-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let model = &super::PARAKEET;
+        let (old, new) = (dir.join(model.dir), dir.join("unpacking").join(model.dir));
+        for d in [&old, &new] {
+            std::fs::create_dir_all(d).unwrap();
+            for f in ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"] {
+                std::fs::write(d.join(f), "").unwrap();
+            }
+        }
+        std::fs::write(new.join(model.has), "").unwrap();
+        assert!(super::files(&old).is_ok() && !model.is_current(&old));
+        assert_eq!(model.place(&new, &dir).unwrap(), old);
+        assert!(model.is_current(&old) && !new.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

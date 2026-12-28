@@ -1,8 +1,8 @@
 #!/bin/zsh
 # Release every system at once. The Windows and Linux files are the ones CI built from this
-# very commit; the Mac app is built, signed, notarized and stapled here. Then one GitHub
-# release with all of them, and the Homebrew cask bumped. Needs: CI passed on
-# this commit, a Developer ID Application certificate, notarytool credentials saved as "heyra" (xcrun notarytool store-credentials heyra ...),
+# very commit; the Mac app is tested, built, signed, notarized and stapled here. Then one
+# GitHub release with all of them, and the Homebrew cask bumped. Needs: CI's Windows and
+# Linux jobs passed on this commit, a Developer ID Application certificate, notarytool credentials saved as "heyra" (xcrun notarytool store-credentials heyra ...),
 # gh logged in, and the tap checked out at ../homebrew-tap.
 set -e
 cd "$(dirname "$0")"
@@ -13,12 +13,19 @@ TAP=../homebrew-tap/Casks/heyra.rb
 
 git push -q origin main
 OUT=$(mktemp -d)
-RUN=$(gh run list --workflow CI --commit "$(git rev-parse HEAD)" --status success --limit 1 --json databaseId --jq ".[0].databaseId")
-[[ -n "$RUN" ]] || { echo "CI hasn't passed on this commit yet: gh run watch"; exit 1; }
+RUN=$(gh run list --workflow CI --commit "$(git rev-parse HEAD)" --limit 10 --json databaseId --jq ".[].databaseId" | while read -r id; do
+  PASSED=$(gh run view "$id" --json jobs --jq '[.jobs[] | select((.name == "windows" or .name == "linux") and .conclusion == "success")] | length')
+  if [[ "$PASSED" == 2 ]]; then echo "$id"; break; fi
+done)
+[[ -n "$RUN" ]] || { echo "CI's Windows and Linux jobs haven't passed on this commit yet: gh run watch"; exit 1; }
 gh run download "$RUN" --name windows --name linux --dir "$OUT/ci"
 SETUP=$(find "$OUT/ci" -name HeyraSetup.exe) APPIMAGE=$(find "$OUT/ci" -name Heyra.AppImage)
 [[ -f "$SETUP" && -f "$APPIMAGE" ]] || { echo "CI's Windows or Linux file is missing"; exit 1; }
 
+# CI's Mac job runs these too, but GitHub is often out of Macs, so the release counts on
+# this one. The second line uses the real clipboard, and puts back what was on it.
+cargo test --release --locked
+cargo test --release --locked -- --ignored puts_back_every_kind
 HEYRA_SIGN="${HEYRA_SIGN:-Developer ID Application}" ./bundle.sh
 ditto -c -k --keepParent target/Heyra.app "$OUT/Heyra.zip"
 # Notarize; without saved credentials, stop (HEYRA_UNNOTARIZED=1 publishes anyway).

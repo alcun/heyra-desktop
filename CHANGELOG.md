@@ -18,6 +18,8 @@
   update Heyra for you.
 - Pasting puts back whatever was on the clipboard: files, pictures and formatted text, not
   only plain text.
+- Parakeet v3 is a newer build of the model that no longer drops words: 7.1 wrong in 100 on
+  heyra-bench, from 8.2, and quicker. If you use it, Heyra downloads it again, once.
 - With no microphone, Heyra waits for one to be plugged in instead of giving up.
 - Opening Heyra while it's running brings up its window, and at login it starts without
   one (Windows and Linux).

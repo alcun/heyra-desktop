@@ -107,7 +107,7 @@ downloads.
 | Bark 3.0 Clean | 399&nbsp;MB | English, leaves out "um", "uh" and false starts | 9.3 | **5.6** |
 | Fluid Speech Mini | 312&nbsp;MB | English, every word | **6.7** | 16.8 |
 | Parakeet v2 | 460&nbsp;MB | English, meetings and calls | 7.3 | 16.2 |
-| Parakeet v3 | 487&nbsp;MB | English and 24 European languages | 8.3 | 18.0 |
+| Parakeet v3 | 488&nbsp;MB | English and 24 European languages | 7.1 | 16.7 |
 
 Words wrong in 100, fewer is better. "Off the cuff" is scored against what the speaker
 meant, so Bark Clean's average counts the "um"s it leaves out on purpose. Measured with
