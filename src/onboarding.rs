@@ -64,6 +64,7 @@ fn open_at(cx: &mut App, state: Shared, cmds: Sender<Cmd>, models_only: bool) {
     let bounds = Bounds::centered(None, size(px(560.), px(520.)), cx);
     cx.open_window(
         WindowOptions {
+            app_id: Some("heyra".into()), // Linux: matches heyra.desktop, for the name and icon
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some(if models_only { "Heyra" } else { "Welcome to Heyra" }.into()),

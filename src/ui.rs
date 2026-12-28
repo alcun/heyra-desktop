@@ -605,6 +605,7 @@ pub fn open_main(cx: &mut App, state: Shared, cmds: Sender<Cmd>) {
     let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
     cx.open_window(
         WindowOptions {
+            app_id: Some("heyra".into()), // Linux: matches heyra.desktop, for the name and icon
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some("Heyra".into()),

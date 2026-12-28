@@ -203,9 +203,26 @@ fn open_mic(state: &Shared, name: Option<&str>) -> Option<Recorder> {
             Some(recorder)
         }
         Err(e) => {
-            fail(state, e);
+            // Tried again every couple of seconds: said and logged once.
+            let known = {
+                let s = state.lock().unwrap();
+                s.phase == Phase::Error && s.message == e
+            };
+            if !known {
+                fail(state, e);
+            }
             None
         }
+    }
+}
+
+/// No microphone at all: wait until one is plugged in.
+fn wait_for_mic(state: &Shared) -> Recorder {
+    loop {
+        if let Some(recorder) = open_mic(state, None) {
+            return recorder;
+        }
+        std::thread::sleep(MIC_SCAN);
     }
 }
 
@@ -420,6 +437,7 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
     let mut loader = Some(Loader::start(&state, state.lock().unwrap().model.clone()));
     let mut queue: Vec<Cmd> = Vec::new();
     let mut recorder: Option<Recorder> = None;
+    let mut mic_tried = None;
     let engine = loop {
         while let Ok(cmd) = cmds.try_recv() {
             match cmd {
@@ -443,12 +461,15 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
                 cmd => queue.push(cmd),
             }
         }
-        if recorder.is_none() && state.lock().unwrap().mic_go {
+        if recorder.is_none() && mic_tried.is_none_or(|t: Instant| t.elapsed() > MIC_SCAN) && state.lock().unwrap().mic_go {
+            mic_tried = Some(Instant::now());
             let mic = state.lock().unwrap().mic.clone();
-            recorder = Some(match open_mic(&state, mic.as_deref()) {
-                Some(r) => r,
-                None => return,
-            });
+            recorder = open_mic(&state, mic.as_deref());
+            let mut s = state.lock().unwrap();
+            if recorder.is_some() && s.phase == Phase::Error && s.model_error.is_none() {
+                s.phase = Phase::Loading;
+                s.message = "Loading the voice model…".into();
+            }
         }
         if let Some(r) = &recorder {
             state.lock().unwrap().level = r.level();
@@ -667,10 +688,12 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
                 }
                 recorder = match open_mic(&state, name.as_deref()) {
                     Some(r) => r,
-                    None => match open_mic(&state, None) {
-                        Some(r) => r,
-                        None => return,
-                    },
+                    None => {
+                        let mic = wait_for_mic(&state);
+                        // Keys pressed while there was nothing to hear with.
+                        while cmds.try_recv().is_ok() {}
+                        mic
+                    }
                 };
                 if std::mem::take(&mut announce) {
                     state.lock().unwrap().toast = Some(("Using".into(), recorder.device_name.clone(), Instant::now()));
