@@ -873,9 +873,11 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
                             let _ = h.update(cx, |_, window, _| ui::fade(window, caption_shown));
                         }
                     }
+                    #[cfg(windows)]
                     if let Some((h, _)) = &held {
                         let _ = h.update(cx, |held, window, _| ui::clicks_on_card(window, &held.card));
                     }
+                    #[cfg(windows)]
                     if caption_shown && let Some((h, _)) = &caption {
                         let _ = h.update(cx, |caption, window, _| ui::clicks_on_card(window, &caption.card));
                     }

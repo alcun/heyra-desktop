@@ -22,8 +22,8 @@ gh run download "$RUN" --name windows --name linux --dir "$OUT/ci"
 SETUP=$(find "$OUT/ci" -name HeyraSetup.exe) APPIMAGE=$(find "$OUT/ci" -name Heyra.AppImage)
 [[ -f "$SETUP" && -f "$APPIMAGE" ]] || { echo "CI's Windows or Linux file is missing"; exit 1; }
 
-# CI's Mac job runs these too, but GitHub is often out of Macs, so the release counts on
-# this one. The second line uses the real clipboard, and puts back what was on it.
+# CI's Mac job runs these too, but only when asked, so the release counts on this one.
+# The second line uses the real clipboard, and puts back what was on it.
 cargo test --release --locked
 cargo test --release --locked -- --ignored puts_back_every_kind
 HEYRA_SIGN="${HEYRA_SIGN:-Developer ID Application}" ./bundle.sh

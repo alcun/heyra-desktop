@@ -2673,9 +2673,6 @@ pub fn clicks_on_card(window: &Window, card: &Card) {
     click_through(window, !card.get().contains(&here));
 }
 
-#[cfg(not(windows))]
-pub fn clicks_on_card(_window: &Window, _card: &Card) {}
-
 /// Shown above everything with no frame, and never given the keyboard, even by a click.
 #[cfg(windows)]
 fn float(window: &Window, bounds: Bounds<gpui::Pixels>, cx: &mut App) {

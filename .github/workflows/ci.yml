@@ -1,7 +1,7 @@
 name: CI
 
-# Every system builds and packages on every push, so a change for one can't break another
-# unnoticed. release.sh publishes the Windows and Linux files made here; the Mac's are
+# Windows and Linux build and package on every push, so a change for one can't break the
+# other unnoticed. release.sh publishes the Windows and Linux files made here; the Mac's are
 # signed and notarized on Al's Mac.
 on:
   push:
@@ -15,8 +15,9 @@ permissions:
 jobs:
   mac:
     runs-on: macos-15
-    # GitHub is often out of Macs. release.sh runs these tests on the Mac it builds on.
-    continue-on-error: true
+    # Only when asked for: GitHub is often out of Macs, and a job that never starts still
+    # emails a failure. release.sh runs these tests on the Mac it builds on.
+    if: github.event_name == 'workflow_dispatch'
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
