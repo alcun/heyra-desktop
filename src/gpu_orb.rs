@@ -1,5 +1,6 @@
-//! The orb on the GPU: our own Metal shader in a small native overlay window. Windows has
-//! the same shader in orb.hlsl and its own window in orb_windows.rs: change both.
+//! The orb on the GPU: our own Metal shader in a small native overlay window. Windows and
+//! Linux have the same shader in orb.hlsl and orb.wgsl, each with its own way of drawing it:
+//! change all three.
 //!
 //! Light woven through a sphere as thin glowing sheets (a warped gyroid field),
 //! wound in shells around a leaning axis with a soft spine of light through it.
@@ -403,22 +404,11 @@ pub fn pointer() -> (f64, f64) {
 }
 
 #[cfg(windows)]
-pub use crate::orb_windows::{Gpu, Overlay, pointer};
+pub use crate::orb::{Gpu, Overlay, pointer};
 
-// Linux: no orb yet. Everything that shows it already copes with there being none.
+/// Linux draws its own overlay (linux/overlay.rs), so the one here never exists.
 #[cfg(target_os = "linux")]
-pub struct Gpu;
-
-#[cfg(target_os = "linux")]
-impl Gpu {
-    pub fn new() -> Result<Self, String> {
-        Err("the orb isn't on this system yet".into())
-    }
-
-    pub fn snapshot(&self, _size: u64, _u: &Uniforms) -> Vec<u8> {
-        Vec::new()
-    }
-}
+pub use crate::orb::Gpu;
 
 #[cfg(target_os = "linux")]
 pub struct Overlay {
@@ -427,10 +417,6 @@ pub struct Overlay {
 
 #[cfg(target_os = "linux")]
 impl Overlay {
-    pub fn new() -> Result<Self, String> {
-        Err("the orb isn't on this system yet".into())
-    }
-
     pub fn place(&mut self, _top: bool) {}
 
     pub fn show(&mut self) {}
@@ -440,7 +426,6 @@ impl Overlay {
     pub fn draw(&self, _u: Uniforms) {}
 }
 
-/// Only used to hover the orb.
 #[cfg(target_os = "linux")]
 pub fn pointer() -> (f64, f64) {
     (f64::MIN, f64::MIN)

@@ -28,10 +28,15 @@ mod paste;
 mod setup;
 mod sound;
 
-// The orb draws with Metal, so elsewhere it says there's none for now.
+// The orb: Metal here, Direct3D and Vulkan in the others' own files.
 mod gpu_orb;
-#[cfg(windows)]
-mod orb_windows;
+#[cfg_attr(windows, path = "windows/orb.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/orb.rs")]
+#[cfg(not(target_os = "macos"))]
+mod orb;
+#[cfg(target_os = "linux")]
+#[path = "linux/overlay.rs"]
+mod overlay;
 #[cfg_attr(windows, path = "windows/login.rs")]
 #[cfg_attr(target_os = "linux", path = "linux/login.rs")]
 mod login;
@@ -225,7 +230,10 @@ const HOVER_SCALE: f32 = 0.3;
 impl OrbDriver {
     fn new() -> Self {
         gpu_orb::ORB_TOP.store(store::load_settings().orb_top, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(target_os = "linux"))]
         let overlay = gpu_orb::Overlay::new().map_err(|e| store::log(&format!("orb: {e}"))).ok();
+        #[cfg(target_os = "linux")]
+        let overlay = None;
         Self {
             overlay,
             last: std::time::Instant::now(),
@@ -276,6 +284,16 @@ impl OrbDriver {
     }
 }
 
+/// The words box's ×: hide it now, and stop showing words while talking.
+fn hide_words(state: &worker::Shared) {
+    worker::SHOW_WORDS.store(false, std::sync::atomic::Ordering::Relaxed);
+    store::save_settings(&store::Settings { show_words: false, ..store::load_settings() });
+    let mut s = state.lock().unwrap();
+    s.draft.clear();
+    s.draft_until = None;
+    s.toast = Some(("Live words off".into(), "Settings turns them back on".into(), Instant::now()));
+}
+
 /// A menu bar app with no window open is still working: macOS mustn't close it as idle.
 #[allow(unexpected_cfgs)]
 #[cfg(target_os = "macos")]
@@ -322,7 +340,6 @@ fn main() {
         println!("ok");
         return;
     }
-    #[cfg(not(target_os = "linux"))]
     if args.len() == 4 && args[1] == "--orb-png" {
         // `heyra --orb-png out.png <voice 0..1 | writing>`: one GPU orb frame, timed.
         let gpu = gpu_orb::Gpu::new().expect("a GPU");
@@ -583,6 +600,8 @@ fn run_app(args: Vec<String>) {
     } else {
         First::Home
     };
+    #[cfg(target_os = "linux")]
+    overlay::start(state.clone(), tx.clone());
     run_windows(state.clone(), tx.clone(), first);
     // On Linux GPUI stops with the last window: carry on without one, in the tray.
     #[cfg(target_os = "linux")]
@@ -666,7 +685,6 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
         // The caption window: opened the first time it's needed, then kept, faded in and out.
         let mut caption: Option<(gpui::WindowHandle<ui::Caption>, String)> = None;
         let mut caption_shown = false;
-        // The words box's ×: hide it now, and stop showing words while talking.
         let words_closed = std::rc::Rc::new(std::cell::Cell::new(false));
         // A take with nowhere to go, offered to copy: its window, when it was held, the click.
         let mut held: Option<(gpui::WindowHandle<ui::Held>, Instant)> = None;
@@ -795,12 +813,7 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
                     }
                     }
                     if words_closed.replace(false) {
-                        worker::SHOW_WORDS.store(false, std::sync::atomic::Ordering::Relaxed);
-                        store::save_settings(&store::Settings { show_words: false, ..store::load_settings() });
-                        let mut s = state.lock().unwrap();
-                        s.draft.clear();
-                        s.draft_until = None;
-                        s.toast = Some(("Live words off".into(), "Settings turns them back on".into(), Instant::now()));
+                        hide_words(&state);
                     }
                     // A held take: shown until copied, a new take, or HELD_FOR.
                     let fresh = offered.as_ref().filter(|(_, at)| at.elapsed() < HELD_FOR && phase != Phase::Listening);

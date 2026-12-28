@@ -1,4 +1,4 @@
-// The orb's shader for Windows: the Metal one in gpu_orb.rs, step for step. Change both.
+// The orb's shader for Windows: the Metal one in gpu_orb.rs, step for step. Change all three.
 
 cbuffer U : register(b0) {
     float2 res;

@@ -1513,10 +1513,10 @@ impl Main {
                     self.dropdown("orb-spot", "Orb", names[top as usize].into(), None, items, cx)
                 },
         ];
-        // No control over the volume on Windows yet, and no orb on Linux.
+        // No control over the volume on Windows yet, and not every Linux desktop shows the orb.
         if cfg!(windows) {
             dictation.remove(1);
-        } else if cfg!(target_os = "linux") {
+        } else if !has_orb() {
             dictation.truncate(2);
         }
         let dictation = group(Some("Dictation"), dictation, None);
@@ -1591,7 +1591,7 @@ impl Main {
                 }),
         ];
         // The words show above the orb.
-        if cfg!(target_os = "linux") {
+        if !has_orb() {
             output.remove(0);
         }
         let output = group(Some("Output"), output, None);
@@ -2323,21 +2323,28 @@ pub fn open_caption(cx: &mut App, centre: (f64, f64), above: f32, caption: Capti
     open_floating(cx, (centre.0, centre.1 - lift(above) as f64), width, height, caption)
 }
 
+/// The end of what's been said: what fits in two lines, from a word's start.
+pub fn caption_tail(text: &str) -> String {
+    const SHOWN: usize = 112;
+    let chars = text.chars().count();
+    if chars <= SHOWN {
+        return text.to_string();
+    }
+    let cut: String = text.chars().skip(chars - SHOWN).collect();
+    format!("…{}", cut.split_once(' ').map_or(cut.as_str(), |(_, rest)| rest))
+}
+
+/// Sized to the words, up to two lines, growing up from the bottom. The width is set
+/// from the length (the sans at 15 px is about 7.7 px a character): a text left to find
+/// its own width is measured unwrapped and spills over the card.
+pub fn caption_width(tail: &str) -> f32 {
+    (tail.chars().count() as f32 * 7.7 + 74.).clamp(150., CAPTION_WIDTH)
+}
+
 impl Render for Caption {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        // The end of what's been said: what fits in two lines, from a word's start.
-        const SHOWN: usize = 112;
-        let chars = self.text.chars().count();
-        let tail: String = if chars > SHOWN {
-            let cut: String = self.text.chars().skip(chars - SHOWN).collect();
-            format!("…{}", cut.split_once(' ').map_or(cut.as_str(), |(_, rest)| rest))
-        } else {
-            self.text.clone()
-        };
-        // Sized to the words, up to two lines, growing up from the bottom. The width is
-        // set from the length (the sans at 15 px is about 7.7 px a character): a text left
-        // to find its own width is measured unwrapped and spills over the card.
-        let width = (tail.chars().count() as f32 * 7.7 + 74.).clamp(150., CAPTION_WIDTH);
+        let tail = caption_tail(&self.text);
+        let width = caption_width(&tail);
         let card = div()
             .w(px(width))
             .px(px(20.))
@@ -2592,7 +2599,15 @@ impl Render for Hotspot {
 }
 
 // Windows: the same for the floating pieces, by their window styles. Dark or light follows
-// the app setting. Linux has no orb yet, so nothing opens them there.
+// the app setting. Linux draws them itself (linux/overlay.rs), so nothing opens there.
+
+/// Is there an orb on this desktop?
+fn has_orb() -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::overlay::UP.load(Ordering::Relaxed);
+    #[cfg(not(target_os = "linux"))]
+    true
+}
 
 /// Is Windows set to light mode for apps?
 #[cfg(windows)]
@@ -2653,7 +2668,7 @@ pub fn clicks_on_card(window: &Window, card: &Card) {
         return;
     }
     let scale = window.scale_factor();
-    let (x, y) = crate::orb_windows::pointer_pixels();
+    let (x, y) = crate::orb::pointer_pixels();
     let here = point(px((x - at.left) as f32 / scale), px((y - at.top) as f32 / scale));
     click_through(window, !card.get().contains(&here));
 }

@@ -29,6 +29,15 @@ tray-icon = "0.26.0"
 arboard = { version = "3.6.1", features = ["wayland-data-control"] }
 evdev = "0.13.2"
 ksni = { version = "0.4.0", features = ["blocking"] }
+# The orb and what floats around it, with what GPUI already builds.
+blade-graphics = "0.7"
+blade-macros = "0.3"
+bytemuck = "1"
+cosmic-text = "0.14"
+tiny-skia = "0.11"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
 # The Metal orb and the Mac's own system hooks.
 [target.'cfg(target_os = "macos")'.dependencies]

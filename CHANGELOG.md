@@ -5,10 +5,11 @@
 - Heyra is on Windows. Hold right Ctrl, talk and let go, and the words are pasted where
   your cursor is, with your clipboard put back and the take kept out of Win+V history. The
   welcome window, Home, Settings, History, the dictionary and the voice models are the same
-  as on the Mac. The tray icon turns gold while Heyra listens; the orb comes later. It
+  as on the Mac, and so are the orb, the live words and the copy card. It
   can't type into windows run as administrator or games with anti-cheat.
 - Heyra is on Linux, as an early version: one AppImage, made for KDE Plasma and other desktops with a tray.
-  It asks once for permission to hear right Ctrl and paste.
+  It asks once for permission to hear right Ctrl and paste. The orb and live words show on
+  KDE Plasma, COSMIC, Sway and Hyprland; GNOME has no place for them.
 - One file to download for each system: Heyra.dmg, HeyraSetup.exe and Heyra.AppImage.
 - Pressing another key while you talk no longer throws the take away. Only within the first
   second, when it's a shortcut using the same key. Esc still cancels.

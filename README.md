@@ -62,8 +62,8 @@ Installed with Homebrew, Heyra updates itself once a day, when you're not talkin
 
 ## Using it
 
-On the Mac; Windows and Linux are the same with right Ctrl, but have no orb, live words or
-copy card yet: the tray icon turns gold while Heyra listens.
+On the Mac; Windows and Linux are the same with right Ctrl. On Linux the orb needs KDE Plasma,
+COSMIC, Sway or Hyprland: GNOME has no place for it, so the tray icon turns gold instead.
 
 Heyra lives in the menu bar and as a small dot above the Dock. Hold fn and your words
 show as you talk. Let go and they're pasted where your cursor is, with your clipboard
