@@ -1,37 +1,53 @@
-<p align="center"><img src="docs/banner.webp" alt="Heyra: free, open source voice to text that never leaves your Mac" width="100%"></p>
+<p align="center"><img src="docs/banner.webp" alt="Heyra: free, open source voice to text that never leaves your computer" width="100%"></p>
 
-<p align="center">Hold fn, talk, let go. It types where your cursor is.</p>
+<p align="center">Hold a key, talk, let go. It types where your cursor is.</p>
 
 <p align="center">
-  <a href="https://github.com/alcun/heyra-desktop/releases/latest">Download</a> ·
+  <a href="https://github.com/alcun/heyra-desktop/releases/latest/download/Heyra.dmg">Mac</a> ·
+  <a href="https://github.com/alcun/heyra-desktop/releases/latest/download/HeyraSetup.exe">Windows</a> ·
+  <a href="https://github.com/alcun/heyra-desktop/releases/latest/download/Heyra.AppImage">Linux</a> ·
   <a href="https://heyra.alcun.dev">Website</a> ·
   <a href="https://heyra.alcun.dev/bench">Bench</a>
 </p>
 
-```sh
-brew install --cask alcun/tap/heyra
-```
+**0.5 s** from letting go to text · **5.6%** of words wrong, off the cuff · **25** languages · **0 bytes** of your voice leave your computer
 
-**0.5 s** from letting go to text · **5.6%** of words wrong, off the cuff · **25** languages · **0 bytes** of your voice leave your Mac
-
-Heyra runs the voice model on your own Mac. It goes online once, to download the model,
-and after that it works with Wi-Fi off. No account, no subscription, MIT licensed.
-Apple Silicon only, for now.
+Heyra runs the voice model on your own computer. It goes online to download the
+model and, once a day, to look for a new version; it works with Wi-Fi off. No account, no subscription, MIT licensed.
+Mac, Windows and Linux.
 
 ![Heyra's Home with the voice model menu open](docs/home.webp)
 
 ## Install
 
-With [Homebrew](https://brew.sh), as above. No admin rights? Install into your own
-Applications folder:
+### Windows
+
+Run `HeyraSetup.exe` (64-bit Windows 10 or 11, no admin needed). It isn't signed yet, so if
+Windows warns you, choose More info, then Run anyway. Hold right Ctrl to talk.
+
+### Linux
+
+Make `Heyra.AppImage` executable and open it (64-bit). Hold right Ctrl to talk. It asks for
+your password once, to add a udev rule that lets the person at the computer read its
+keyboards and type: Wayland has no other way to hear a key being held. Any app you run
+can then read the keyboard too. To undo it, delete `/etc/udev/rules.d/70-heyra.rules`.
+
+### Mac
+
+Open `Heyra.dmg` and drag Heyra to Applications (Apple Silicon, macOS 13 or later). It's
+signed and notarized by Apple. Or with [Homebrew](https://brew.sh), which also keeps it up
+to date:
+
+```sh
+brew install --cask alcun/tap/heyra
+```
+
+No admin rights? Install into your own Applications folder:
 
 ```sh
 echo 'export HOMEBREW_CASK_OPTS="--appdir=~/Applications"' >> ~/.zshrc && source ~/.zshrc
 brew install --cask alcun/tap/heyra
 ```
-
-Or download `Heyra.zip` from [Releases](https://github.com/alcun/heyra-desktop/releases)
-and move Heyra to Applications. It's signed and notarized by Apple.
 
 Open Heyra. Home ticks off each setup step:
 
@@ -46,6 +62,9 @@ Installed with Homebrew, Heyra updates itself once a day, when you're not talkin
 
 ## Using it
 
+On the Mac; Windows and Linux are the same with right Ctrl, but have no orb, live words or
+copy card yet: the tray icon turns gold while Heyra listens.
+
 Heyra lives in the menu bar and as a small dot above the Dock. Hold fn and your words
 show as you talk. Let go and they're pasted where your cursor is, with your clipboard
 put back.
@@ -56,7 +75,7 @@ If there's nowhere to type, Heyra keeps the take on a card for you to copy.
 
 <img src="docs/copy-card.webp" alt="A card reading Nowhere to type, with the take and a Copy button" width="460">
 
-- Esc, or any other key while holding fn, cancels a take
+- Esc cancels a take
 - Double-tap fn to talk hands-free; tap again to stop
 - Any key, combo or extra mouse button can be push-to-talk, in Settings
 - Say "press enter", "new line" or "new paragraph"; "scratch that" undoes the last take
@@ -75,7 +94,8 @@ A Teenage Engineering EP-2350 works as a push-to-talk mic: squeeze to talk, the 
 button presses Enter. Settings → Set up this FX mic installs
 [ting-wispr](https://github.com/alcun/ting-wispr) on it, after backing up its files.
 
-Everything Heyra keeps is in `~/Library/Application Support/Heyra`.
+Everything Heyra keeps is in `~/Library/Application Support/Heyra`, `%APPDATA%\Heyra` on
+Windows and `~/.local/share/heyra` on Linux.
 
 ## Voice models
 
@@ -103,7 +123,8 @@ are fine-tunes of NVIDIA's Parakeet TDT 0.6B v3, converted for sherpa-onnx.
 
 ## Build from source
 
-You need Rust (`rustup`) and Xcode's command line tools.
+You need Rust (`rustup`), and Xcode's command line tools on the Mac. On Windows and Linux,
+`cargo build --release`; the packages it needs are in `.github/workflows/ci.yml`.
 
 ```sh
 git clone https://github.com/alcun/heyra-desktop.git

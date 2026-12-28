@@ -1,17 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
-- Heyra builds and runs on Windows, as an early version: hold right Ctrl, talk and let
-  go, and the words are pasted where your cursor is, with your clipboard put back and
-  the take kept out of Win+V history. The welcome window, Home, Settings and History
-  are the same as on the Mac, and so is the tray menu. It starts with Windows unless
-  you turn that off in Settings. Until the orb comes to Windows, the tray icon turns
-  gold while Heyra is listening. No orb or updates on Windows yet. It can't type into windows run as
-  administrator or games with anti-cheat.
-- A take that follows another in the same app within two minutes is pasted with a
-  space before it, so takes no longer run together.
-- On Windows, Heyra keeps its data, models and log in %APPDATA%\Heyra.
+- Heyra is on Windows. Hold right Ctrl, talk and let go, and the words are pasted where
+  your cursor is, with your clipboard put back and the take kept out of Win+V history. The
+  welcome window, Home, Settings, History, the dictionary and the voice models are the same
+  as on the Mac. The tray icon turns gold while Heyra listens; the orb comes later. It
+  can't type into windows run as administrator or games with anti-cheat.
+- Heyra is on Linux, as an early version: one AppImage, made for KDE Plasma and other desktops with a tray.
+  It asks once for permission to hear right Ctrl and paste.
+- One file to download for each system: Heyra.dmg, HeyraSetup.exe and Heyra.AppImage.
+- Pressing another key while you talk no longer throws the take away. Only within the first
+  second, when it's a shortcut using the same key. Esc still cancels.
+- A take that follows another in the same app within two minutes is pasted with a space
+  before it, so takes no longer run together (Mac and Windows).
+- The sidebar says when a newer version is out, and links to it, if Homebrew doesn't
+  update Heyra for you.
+- Opening Heyra while it's running brings up its window, and at login it starts without
+  one (Windows and Linux).
 
 ## 0.6.1
 
