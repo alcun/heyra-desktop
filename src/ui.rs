@@ -2126,7 +2126,8 @@ fn open_floating<V: Render>(cx: &mut App, centre: (f64, f64), width: f32, height
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: None,
+            // With none, GPUI keeps a frame's width of a Windows window for its edges.
+            titlebar: cfg!(windows).then(gpui::TitlebarOptions::default),
             focus: false,
             // Shown by GPUI, a window takes the keyboard on Windows: `float` shows it there.
             show: !cfg!(windows),
@@ -2141,7 +2142,7 @@ fn open_floating<V: Render>(cx: &mut App, centre: (f64, f64), width: f32, height
     )
     .ok()
     .inspect(|handle| {
-        let _ = handle.update(cx, |_, window, _| float(window, bounds));
+        let _ = handle.update(cx, |_, window, cx| float(window, bounds, cx));
     })
 }
 
@@ -2556,7 +2557,7 @@ pub fn give_back_keyboard(window: &Window) {
 /// the floating pieces must have neither.
 #[allow(unexpected_cfgs)]
 #[cfg(target_os = "macos")]
-fn float(window: &Window, _bounds: Bounds<gpui::Pixels>) {
+fn float(window: &Window, _bounds: Bounds<gpui::Pixels>, _cx: &mut App) {
     use objc::runtime::{NO, Object};
     use objc::{msg_send, sel, sel_impl};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -2620,9 +2621,9 @@ fn native(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
 /// Shown or hidden at once: Windows has no fade for a window drawn this way.
 #[cfg(windows)]
 pub fn fade(window: &Window, visible: bool) {
-    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindowAsync};
     let Some(hwnd) = native(window) else { return };
-    let _ = unsafe { ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+    let _ = unsafe { ShowWindowAsync(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
 }
 
 /// Clicks go to whatever is under it, or, `on` false, to it.
@@ -2662,19 +2663,22 @@ pub fn clicks_on_card(_window: &Window, _card: &Card) {}
 
 /// Shown above everything with no frame, and never given the keyboard, even by a click.
 #[cfg(windows)]
-fn float(window: &Window, bounds: Bounds<gpui::Pixels>) {
+fn float(window: &Window, bounds: Bounds<gpui::Pixels>, cx: &mut App) {
     use windows::Win32::UI::WindowsAndMessaging::*;
     let Some(hwnd) = native(window) else { return };
     let scale = window.scale_factor();
-    let pixels = |p: gpui::Pixels| (f32::from(p) * scale).round() as i32;
-    unsafe {
+    let pixels = move |p: gpui::Pixels| (f32::from(p) * scale).round() as i32;
+    // Afterwards, not now: Windows tells GPUI the new size at once, and GPUI misses it
+    // while it's still in here.
+    cx.spawn(async move |_| unsafe {
         SetWindowLongPtrW(hwnd, GWL_STYLE, WS_POPUP.0 as isize);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | (WS_EX_NOACTIVATE | WS_EX_LAYERED).0 as isize);
         // Layered, so `click_through` works; a layered window shows nothing until this.
         let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
         let flags = SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW;
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), pixels(bounds.origin.x), pixels(bounds.origin.y), pixels(bounds.size.width), pixels(bounds.size.height), flags);
-    }
+    })
+    .detach();
 }
 
 // The pieces never take focus on Windows, and the pointer's shape is each window's own.
@@ -2691,4 +2695,4 @@ pub fn fade(_window: &Window, _visible: bool) {}
 fn click_through(_window: &Window, _on: bool) {}
 
 #[cfg(target_os = "linux")]
-fn float(_window: &Window, _bounds: Bounds<gpui::Pixels>) {}
+fn float(_window: &Window, _bounds: Bounds<gpui::Pixels>, _cx: &mut App) {}
