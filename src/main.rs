@@ -636,6 +636,10 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
             First::Home => ui::open_main(cx, state.clone(), tx.clone()),
             First::Nothing => {}
         }
+        // On Windows GPUI quits with its last window: one that's never shown keeps Heyra
+        // in the tray.
+        #[cfg(windows)]
+        let _ = cx.open_window(gpui::WindowOptions { show: false, focus: false, ..Default::default() }, |_, cx| gpui::AppContext::new(cx, |_| gpui::Empty));
         let tray = tray::Tray::new();
         #[cfg(not(target_os = "macos"))]
         let mut tray_lit = false;
