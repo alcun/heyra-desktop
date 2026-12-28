@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use cosmic_text::{Attrs, Buffer, Color as Ink, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use tiny_skia::{Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, Point, PremultipliedColorU8, SpreadMode, Stroke, Transform};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
-use wayland_client::protocol::{wl_buffer, wl_compositor, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface};
-use wayland_client::{Connection, Dispatch, QueueHandle, WEnum, delegate_noop};
+use wayland_client::protocol::{wl_buffer, wl_compositor, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::cursor_shape::v1::client::{wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
@@ -123,6 +123,12 @@ fn run(state: &Shared, tx: &Sender<Cmd>) -> Result<(), String> {
     let shm: wl_shm::WlShm = globals.bind(&qh, 1..=1, ()).map_err(|e| why(&e))?;
     let _seat: Option<wl_seat::WlSeat> = globals.bind(&qh, 1..=7, ()).ok();
     let gpu = Gpu::new()?;
+    // Older compositors don't tell a surface its scale: go by the screens' then.
+    if compositor.version() < 6 {
+        for g in globals.contents().clone_list().iter().filter(|g| g.interface == "wl_output" && g.version >= 2) {
+            globals.registry().bind::<wl_output::WlOutput, _, _>(g.name, 2, &qh, ());
+        }
+    }
 
     let mut wl = Wayland { scale: 1, shapes: globals.bind(&qh, 1..=1, ()).ok(), ..Default::default() };
     let surface = compositor.create_surface(&qh, ());
@@ -587,6 +593,14 @@ impl Dispatch<wl_surface::WlSurface, ()> for Wayland {
     fn event(wl: &mut Self, _: &wl_surface::WlSurface, event: wl_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if let wl_surface::Event::PreferredBufferScale { factor } = event {
             wl.scale = factor.clamp(1, 4) as u32;
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for Wayland {
+    fn event(wl: &mut Self, _: &wl_output::WlOutput, event: wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_output::Event::Scale { factor } = event {
+            wl.scale = wl.scale.max(factor.clamp(1, 4) as u32);
         }
     }
 }

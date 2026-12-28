@@ -11,9 +11,9 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-    DeleteObject, HBITMAP, HDC, SelectObject,
+    DeleteObject, HBITMAP, HDC, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, SelectObject,
 };
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCSTR, s, w};
 
@@ -159,6 +159,28 @@ fn make_device(kind: D3D_DRIVER_TYPE) -> Result<(ID3D11Device, ID3D11DeviceConte
 /// The window's side, in points.
 const SIDE: f64 = 120.0;
 
+/// A picture of that many pixels a side, which the window is drawn from.
+fn canvas(dc: HDC, side: i32) -> Result<(HBITMAP, *mut u8), String> {
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: side,
+            biHeight: -side, // top row first
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    unsafe {
+        let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).map_err(why)?;
+        SelectObject(dc, bitmap.into());
+        Ok((bitmap, bits as *mut u8))
+    }
+}
+
 /// A see-through, click-through window at the bottom centre, above the taskbar.
 pub struct Overlay {
     window: HWND,
@@ -176,52 +198,51 @@ pub struct Overlay {
 
 /// Pixels to a point on the main screen.
 fn scale() -> f64 {
-    unsafe { GetDpiForSystem() as f64 / 96.0 }
+    let (mut dpi, mut same) = (96, 96);
+    let _ = unsafe { GetDpiForMonitor(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
+    dpi as f64 / 96.0
 }
 
-/// The orb's corner in pixels, and its centre in points.
-fn spot(top: bool, side: i32) -> (POINT, (f64, f64)) {
+/// The orb's side and corner in pixels, and its centre in points.
+fn spot(top: bool) -> (i32, POINT, (f64, f64)) {
+    let side = (SIDE * scale()).round() as i32;
     let mut work = RECT::default(); // the main screen without the taskbar
     let _ = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as _), Default::default()) };
     let gap = |points: f64| (points * scale()) as i32;
     let corner = POINT { x: (work.left + work.right - side) / 2, y: if top { work.top + gap(6.0) } else { work.bottom - side - gap(18.0) } };
     let centre = |at: i32| (at + side / 2) as f64 / scale();
-    (corner, (centre(corner.x), centre(corner.y)))
+    (side, corner, (centre(corner.x), centre(corner.y)))
 }
 
 impl Overlay {
     /// Must be called on the main thread.
     pub fn new() -> Result<Self, String> {
         let gpu = Gpu::new()?;
-        let side = (SIDE * scale()).round() as i32;
-        let (corner, centre) = spot(crate::gpu_orb::ORB_TOP.load(std::sync::atomic::Ordering::Relaxed), side);
+        let (side, corner, centre) = spot(crate::gpu_orb::ORB_TOP.load(std::sync::atomic::Ordering::Relaxed));
         unsafe {
             let look = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
             let window = CreateWindowExW(look, w!("Static"), w!("Heyra orb"), WS_POPUP, corner.x, corner.y, side, side, None, None, None, None).map_err(why)?;
             let dc = CreateCompatibleDC(None);
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: side,
-                    biHeight: -side, // top row first
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut bits = std::ptr::null_mut();
-            let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).map_err(why)?;
-            SelectObject(dc, bitmap.into());
-            Ok(Self { window, centre, corner, side, dc, bitmap, bits: bits as *mut u8, gpu, visible: false })
+            let (bitmap, bits) = canvas(dc, side)?;
+            Ok(Self { window, centre, corner, side, dc, bitmap, bits, gpu, visible: false })
         }
     }
 
-    /// Move to the top or bottom spot.
-    pub fn place(&mut self, top: bool) {
-        (self.corner, self.centre) = spot(top, self.side);
-        let _ = unsafe { SetWindowPos(self.window, None, self.corner.x, self.corner.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    /// Go to the top or bottom spot, wherever that is now: the taskbar, the screen or its
+    /// scale may have changed. True if it moved, and needs drawing again.
+    pub fn place(&mut self, top: bool) -> bool {
+        let (side, corner, centre) = spot(top);
+        if (side, corner) == (self.side, self.corner) {
+            return false;
+        }
+        if side != self.side {
+            let Ok((bitmap, bits)) = canvas(self.dc, side) else { return false };
+            let _ = unsafe { DeleteObject(std::mem::replace(&mut self.bitmap, bitmap).into()) };
+            (self.side, self.bits) = (side, bits);
+        }
+        (self.corner, self.centre) = (corner, centre);
+        let _ = unsafe { SetWindowPos(self.window, None, corner.x, corner.y, side, side, SWP_NOZORDER | SWP_NOACTIVATE) };
+        true
     }
 
     pub fn show(&mut self) {

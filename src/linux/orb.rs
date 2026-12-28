@@ -23,6 +23,8 @@ struct Vulkan {
     pipeline: gpu::RenderPipeline,
     encoder: gpu::CommandEncoder,
     target: Option<Target>,
+    /// The graphics card stopped answering: nothing it may still be using is touched again.
+    stuck: bool,
 }
 
 struct Target {
@@ -50,7 +52,7 @@ impl Vulkan {
             multisample_state: gpu::MultisampleState::default(),
         });
         let encoder = context.create_command_encoder(gpu::CommandEncoderDesc { name: "orb", buffer_count: 1 });
-        Ok(Self { context, pipeline, encoder, target: None })
+        Ok(Self { context, pipeline, encoder, target: None, stuck: false })
     }
 
     fn make_target(&self, size: u32) -> Target {
@@ -76,6 +78,10 @@ impl Vulkan {
     }
 
     fn render(&mut self, size: u32, u: &Uniforms) -> Vec<u8> {
+        let bytes = size as usize * size as usize * 4;
+        if self.stuck {
+            return vec![0; bytes];
+        }
         let fresh = self.target.as_ref().is_none_or(|t| t.size != size);
         if fresh {
             if let Some(old) = self.target.take() {
@@ -108,8 +114,9 @@ impl Vulkan {
             gpu::Extent { width: size, height: size, depth: 1 },
         );
         let done = self.context.submit(&mut self.encoder);
-        let bytes = size as usize * size as usize * 4;
         if !self.context.wait_for(&done, 1000) {
+            crate::store::log("orb: the graphics card stopped answering");
+            self.stuck = true;
             return vec![0; bytes];
         }
         unsafe { std::slice::from_raw_parts(target.pixels.data(), bytes) }.to_vec()

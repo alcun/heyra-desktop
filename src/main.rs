@@ -199,6 +199,9 @@ struct OrbDriver {
     rested: bool,
     /// Where the overlay is: under the menu bar, or above the Dock.
     top: bool,
+    /// When that spot was last looked at.
+    #[cfg(windows)]
+    checked: std::time::Instant,
 }
 
 /// The app bundle this is running from, if a different version has been put in its place.
@@ -240,6 +243,8 @@ impl OrbDriver {
             motion: gpu_orb::Motion::new(IDLE_SCALE),
             rested: false,
             top: gpu_orb::ORB_TOP.load(std::sync::atomic::Ordering::Relaxed),
+            #[cfg(windows)]
+            checked: std::time::Instant::now(),
         }
     }
 
@@ -257,6 +262,14 @@ impl OrbDriver {
             self.top = top;
             overlay.place(top);
             self.rested = false;
+        }
+        // Once a second: the taskbar, the screen or its scale may have changed.
+        #[cfg(windows)]
+        if self.checked.elapsed() > Duration::from_secs(1) {
+            self.checked = std::time::Instant::now();
+            if overlay.place(top) {
+                self.rested = false;
+            }
         }
         let now = std::time::Instant::now();
         let dt = now.duration_since(self.last).as_secs_f32().min(0.1);
@@ -690,7 +703,7 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
         let mut held: Option<(gpui::WindowHandle<ui::Held>, Instant)> = None;
         let held_clicked = std::rc::Rc::new(std::cell::Cell::new(false));
         // Where the orb was last placed: when it moves, everything around it reopens there.
-        let mut placed_top = gpu_orb::ORB_TOP.load(std::sync::atomic::Ordering::Relaxed);
+        let mut placed = (gpu_orb::ORB_TOP.load(std::sync::atomic::Ordering::Relaxed), orb.centre());
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(16)).await;
@@ -712,8 +725,8 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
                         });
                     orb.tick(phase, level, hovering);
                     let top = gpu_orb::ORB_TOP.load(std::sync::atomic::Ordering::Relaxed);
-                    if top != placed_top {
-                        placed_top = top;
+                    if (top, orb.centre()) != placed {
+                        placed = (top, orb.centre());
                         let close = |h: gpui::AnyWindowHandle, cx: &mut App| {
                             let _ = h.update(cx, |_, window, _| window.remove_window());
                         };
