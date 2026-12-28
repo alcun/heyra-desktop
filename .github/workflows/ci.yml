@@ -66,7 +66,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev desktop-file-utils xvfb mesa-vulkan-drivers dbus-x11
       - uses: Swatinem/rust-cache@v2
+      # The runner's own locale is plain C, which names no language.
       - run: cargo test --release --locked
+        env: { LANG: en_GB.UTF-8 }
       - run: cargo build --release --locked
       - run: ./packaging/appimage.sh
       - name: Start it

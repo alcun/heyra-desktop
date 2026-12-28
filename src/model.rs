@@ -37,7 +37,9 @@ pub const PARAKEET: Model = Model {
     ],
 };
 
-pub const BARK_CLEAN: Model = Model {
+pub const BARK    // An empty variable counts as not set.
+    let locale = ["LC_ALL", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|l| !l.is_empty()))?;
+CLEAN: Model = Model {
     id: "bark-3.0-clean",
     name: "Bark 3.0 Clean",
     note: "English, no um or uh",
