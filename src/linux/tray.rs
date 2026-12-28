@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, OnceLock};
 
 use ksni::blocking::{Handle, TrayMethods};
-use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
+use ksni::menu::{CheckmarkItem, StandardItem, Submenu};
 use ksni::{Icon, MenuItem};
 
 pub use super::tray_mark::Action;
@@ -52,7 +52,7 @@ impl ksni::Tray for Item {
         let item = |label: &str, action: fn() -> Action| -> MenuItem<Self> {
             StandardItem {
                 label: label.into(),
-                activate: Box::new(move |tray: &mut Self| {
+                activate: Box::new(move |tray: &mut Self, _token| {
                     let _ = tray.actions.send(action());
                 }),
                 ..Default::default()
@@ -66,7 +66,7 @@ impl ksni::Tray for Item {
                 CheckmarkItem {
                     label: m.name.into(),
                     checked: self.model.as_deref() == Some(id),
-                    activate: Box::new(move |tray: &mut Self| {
+                    activate: Box::new(move |tray: &mut Self, _token| {
                         let _ = tray.actions.send(Action::UseModel(id));
                     }),
                     ..Default::default()
@@ -77,7 +77,7 @@ impl ksni::Tray for Item {
         vec![
             item("Open Heyra", || Action::Open),
             item("Paste last take", || Action::PasteLast),
-            SubMenu { label: "Voice model".into(), submenu: models, ..Default::default() }.into(),
+            Submenu { label: "Voice model".into(), submenu: models, ..Default::default() }.into(),
             item("Settings…", || Action::Settings),
             MenuItem::Separator,
             item("Quit Heyra", || Action::Quit),
