@@ -1,4 +1,5 @@
-//! The orb on the GPU: our own Metal shader in a small native overlay window.
+//! The orb on the GPU: our own Metal shader in a small native overlay window. Windows has
+//! the same shader in orb.hlsl and its own window in orb_windows.rs: change both.
 //!
 //! Light woven through a sphere as thin glowing sheets (a warped gyroid field),
 //! wound in shells around a leaning axis with a soft spine of light through it.
@@ -401,11 +402,14 @@ pub fn pointer() -> (f64, f64) {
     }
 }
 
-// Windows and Linux: no orb yet. Everything that shows it already copes with there being none.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub use crate::orb_windows::{Gpu, Overlay, pointer};
+
+// Linux: no orb yet. Everything that shows it already copes with there being none.
+#[cfg(target_os = "linux")]
 pub struct Gpu;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 impl Gpu {
     pub fn new() -> Result<Self, String> {
         Err("the orb isn't on this system yet".into())
@@ -416,12 +420,12 @@ impl Gpu {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 pub struct Overlay {
     pub centre: (f64, f64),
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 impl Overlay {
     pub fn new() -> Result<Self, String> {
         Err("the orb isn't on this system yet".into())
@@ -436,8 +440,8 @@ impl Overlay {
     pub fn draw(&self, _u: Uniforms) {}
 }
 
-/// Only used to hover the orb, which only the Mac has.
-#[cfg(not(target_os = "macos"))]
+/// Only used to hover the orb.
+#[cfg(target_os = "linux")]
 pub fn pointer() -> (f64, f64) {
     (f64::MIN, f64::MIN)
 }

@@ -1513,9 +1513,11 @@ impl Main {
                     self.dropdown("orb-spot", "Orb", names[top as usize].into(), None, items, cx)
                 },
         ];
-        // No control over the volume on Windows yet, and only the Mac has the orb.
-        if !cfg!(target_os = "macos") {
-            dictation.truncate(if cfg!(windows) { 1 } else { 2 });
+        // No control over the volume on Windows yet, and no orb on Linux.
+        if cfg!(windows) {
+            dictation.remove(1);
+        } else if cfg!(target_os = "linux") {
+            dictation.truncate(2);
         }
         let dictation = group(Some("Dictation"), dictation, None);
 
@@ -1589,7 +1591,7 @@ impl Main {
                 }),
         ];
         // The words show above the orb.
-        if !cfg!(target_os = "macos") {
+        if cfg!(target_os = "linux") {
             output.remove(0);
         }
         let output = group(Some("Output"), output, None);
@@ -2114,18 +2116,20 @@ pub struct Hotspot {
 const HOTSPOT: f32 = 26.;
 
 pub fn open_hotspot(cx: &mut App, centre: (f64, f64), hotspot: Hotspot) -> Option<gpui::WindowHandle<Hotspot>> {
-    open_popup(cx, centre, HOTSPOT, hotspot)
+    open_floating(cx, centre, HOTSPOT, HOTSPOT, hotspot)
 }
 
-/// A small borderless, unfocused window centred on a point of the screen.
-fn open_popup<V: Render>(cx: &mut App, centre: (f64, f64), side: f32, view: V) -> Option<gpui::WindowHandle<V>> {
-    let origin = point(px(centre.0 as f32 - side / 2.), px(centre.1 as f32 - side / 2.));
+/// A borderless, unfocused window centred on a point of the screen, above everything.
+fn open_floating<V: Render>(cx: &mut App, centre: (f64, f64), width: f32, height: f32, view: V) -> Option<gpui::WindowHandle<V>> {
+    let origin = point(px(centre.0 as f32 - width / 2.), px(centre.1 as f32 - height / 2.));
+    let bounds = Bounds { origin, size: size(px(width), px(height)) };
     cx.open_window(
         WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: size(px(side), px(side)) })),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
             focus: false,
-            show: true,
+            // Shown by GPUI, a window takes the keyboard on Windows: `float` shows it there.
+            show: !cfg!(windows),
             kind: gpui::WindowKind::PopUp,
             is_movable: false,
             is_resizable: false,
@@ -2137,7 +2141,7 @@ fn open_popup<V: Render>(cx: &mut App, centre: (f64, f64), side: f32, view: V) -
     )
     .ok()
     .inspect(|handle| {
-        let _ = handle.update(cx, |_, window, _| no_shadow(window));
+        let _ = handle.update(cx, |_, window, _| float(window, bounds));
     })
 }
 
@@ -2151,7 +2155,7 @@ const ORB_BUTTON: f32 = 22.;
 
 /// Opens a button just off the sphere's upper edge: `side` -1 for left, 1 for right.
 pub fn open_orb_button(cx: &mut App, centre: (f64, f64), side: f64, button: OrbButton) -> Option<gpui::WindowHandle<OrbButton>> {
-    open_popup(cx, (centre.0 + 33. * side, centre.1 - lift(33.) as f64), ORB_BUTTON, button)
+    open_floating(cx, (centre.0 + 33. * side, centre.1 - lift(33.) as f64), ORB_BUTTON, ORB_BUTTON, button)
 }
 
 impl Render for OrbButton {
@@ -2202,28 +2206,8 @@ pub fn open_toast(cx: &mut App, centre: (f64, f64), above: f32, toast: Toast) ->
     let chars = (toast.lead.chars().count() + toast.text.chars().count() + toast.key.map_or(0, |k| k.len() + 4)) as f32;
     let width = chars * 7.4 + 70. + TOAST_MARGIN * 2.;
     let height = TOAST_HEIGHT + TOAST_MARGIN * 2.;
-    let origin = point(px(centre.0 as f32 - width / 2.), px(centre.1 as f32 - lift(above) - height / 2.));
-    cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: size(px(width), px(height)) })),
-            titlebar: None,
-            focus: false,
-            show: true,
-            kind: gpui::WindowKind::PopUp,
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            window_background: gpui::WindowBackgroundAppearance::Transparent,
-            ..Default::default()
-        },
-        |_, cx| cx.new(|_| toast),
-    )
-    .ok()
-    .inspect(|handle| {
-        let _ = handle.update(cx, |_, window, _| {
-            no_shadow(window);
-            click_through(window);
-        });
+    open_floating(cx, (centre.0, centre.1 - lift(above) as f64), width, height, toast).inspect(|handle| {
+        let _ = handle.update(cx, |_, window, _| click_through(window, true));
     })
 }
 
@@ -2301,6 +2285,7 @@ pub struct Caption {
     pub text: String,
     /// Set when its × is clicked: hide the words, and stop showing them.
     pub closed: Rc<Cell<bool>>,
+    pub card: Card,
 }
 
 /// Fade a window in or out; the window server runs the animation.
@@ -2332,28 +2317,9 @@ const CAPTION_HEIGHT: f32 = 120.;
 /// `above`: how far above the orb's centre the caption's middle sits.
 pub fn open_caption(cx: &mut App, centre: (f64, f64), above: f32, caption: Caption) -> Option<gpui::WindowHandle<Caption>> {
     let (width, height) = (CAPTION_WIDTH + TOAST_MARGIN * 2., CAPTION_HEIGHT + TOAST_MARGIN * 2.);
-    let origin = point(px(centre.0 as f32 - width / 2.), px(centre.1 as f32 - lift(above) - height / 2.));
-    cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: size(px(width), px(height)) })),
-            titlebar: None,
-            focus: false,
-            show: true,
-            kind: gpui::WindowKind::PopUp,
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            window_background: gpui::WindowBackgroundAppearance::Transparent,
-            ..Default::default()
-        },
-        |_, cx| cx.new(|_| caption),
-    )
-    .ok()
-    .inspect(|handle| {
-        // Not click-through: the card takes clicks for its ×. Its clear surround still
-        // lets them fall through, as macOS does for fully transparent pixels.
-        let _ = handle.update(cx, |_, window, _| no_shadow(window));
-    })
+    // Not click-through: the card takes clicks for its ×. Its clear surround still
+    // lets them fall through, as macOS does for fully transparent pixels.
+    open_floating(cx, (centre.0, centre.1 - lift(above) as f64), width, height, caption)
 }
 
 impl Render for Caption {
@@ -2396,6 +2362,7 @@ impl Render for Caption {
             .relative()
             .pr(px(30.))
             .child(tail)
+            .child(note_card(&self.card))
             .child({
                 let closed = self.closed.clone();
                 div()
@@ -2424,6 +2391,15 @@ impl Render for Caption {
     }
 }
 
+/// Where a card is in its window, noted as it's drawn. Windows needs it to let clicks
+/// through beside the card (see `clicks_on_card`).
+pub type Card = Rc<Cell<Bounds<gpui::Pixels>>>;
+
+fn note_card(card: &Card) -> impl IntoElement + use<> {
+    let card = card.clone();
+    gpui::canvas(move |bounds, _, _| card.set(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+}
+
 /// The start of `text`, at most `chars` long, ended at a word with "…".
 fn short(text: &str, chars: usize) -> String {
     if text.chars().count() <= chars {
@@ -2438,6 +2414,7 @@ fn short(text: &str, chars: usize) -> String {
 pub struct Held {
     pub text: String,
     pub clicked: Rc<Cell<bool>>,
+    pub card: Card,
 }
 
 const HELD_WIDTH: f32 = 460.;
@@ -2445,26 +2422,7 @@ const HELD_HEIGHT: f32 = 64.;
 
 pub fn open_held(cx: &mut App, centre: (f64, f64), above: f32, held: Held) -> Option<gpui::WindowHandle<Held>> {
     let (width, height) = (HELD_WIDTH + TOAST_MARGIN * 2., HELD_HEIGHT + TOAST_MARGIN * 2.);
-    let origin = point(px(centre.0 as f32 - width / 2.), px(centre.1 as f32 - lift(above) - height / 2.));
-    cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: size(px(width), px(height)) })),
-            titlebar: None,
-            focus: false,
-            show: true,
-            kind: gpui::WindowKind::PopUp,
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            window_background: gpui::WindowBackgroundAppearance::Transparent,
-            ..Default::default()
-        },
-        |_, cx| cx.new(|_| held),
-    )
-    .ok()
-    .inspect(|handle| {
-        let _ = handle.update(cx, |_, window, _| no_shadow(window));
-    })
+    open_floating(cx, (centre.0, centre.1 - lift(above) as f64), width, height, held)
 }
 
 impl Render for Held {
@@ -2498,6 +2456,8 @@ impl Render for Held {
                 clicked.set(true);
                 give_back_keyboard(window);
             })
+            .relative()
+            .child(note_card(&self.card))
             .child(
                 div()
                     .flex_1()
@@ -2557,7 +2517,7 @@ pub fn hand_cursor(on: bool) {
 /// The toast only informs: clicks go to whatever is under it.
 #[allow(unexpected_cfgs)]
 #[cfg(target_os = "macos")]
-fn click_through(window: &Window) {
+fn click_through(window: &Window, _on: bool) {
     use objc::runtime::{Object, YES};
     use objc::{msg_send, sel, sel_impl};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -2596,7 +2556,7 @@ pub fn give_back_keyboard(window: &Window) {
 /// the floating pieces must have neither.
 #[allow(unexpected_cfgs)]
 #[cfg(target_os = "macos")]
-fn no_shadow(window: &Window) {
+fn float(window: &Window, _bounds: Bounds<gpui::Pixels>) {
     use objc::runtime::{NO, Object};
     use objc::{msg_send, sel, sel_impl};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -2630,8 +2590,8 @@ impl Render for Hotspot {
     }
 }
 
-// Windows and Linux: the floating pieces around the orb only open once there's an orb, so these
-// can wait for it; dark or light follows Windows' app setting.
+// Windows: the same for the floating pieces, by their window styles. Dark or light follows
+// the app setting. Linux has no orb yet, so nothing opens them there.
 
 /// Is Windows set to light mode for apps?
 #[cfg(windows)]
@@ -2647,17 +2607,86 @@ fn mac_is_light() -> bool {
     status == 0 && value == 1
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn fade(_window: &Window, _visible: bool) {}
+/// The window behind a GPUI one.
+#[cfg(windows)]
+fn native(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(w) => Some(windows::Win32::Foundation::HWND(w.hwnd.get() as _)),
+        _ => None,
+    }
+}
 
+/// Shown or hidden at once: Windows has no fade for a window drawn this way.
+#[cfg(windows)]
+pub fn fade(window: &Window, visible: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
+    let Some(hwnd) = native(window) else { return };
+    let _ = unsafe { ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+}
+
+/// Clicks go to whatever is under it, or, `on` false, to it.
+#[cfg(windows)]
+fn click_through(window: &Window, on: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_TRANSPARENT};
+    let Some(hwnd) = native(window) else { return };
+    let through = (WS_EX_LAYERED | WS_EX_TRANSPARENT).0 as isize;
+    unsafe {
+        let now = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let then = if on { now | through } else { now & !through };
+        if then != now {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, then);
+        }
+    }
+}
+
+/// Windows gives a window every click in its rectangle, clear or not: take them only while
+/// the pointer is on the card. Called each frame.
+#[cfg(windows)]
+pub fn clicks_on_card(window: &Window, card: &Card) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let Some(hwnd) = native(window) else { return };
+    let mut at = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut at) }.is_err() {
+        return;
+    }
+    let scale = window.scale_factor();
+    let (x, y) = crate::orb_windows::pointer_pixels();
+    let here = point(px((x - at.left) as f32 / scale), px((y - at.top) as f32 / scale));
+    click_through(window, !card.get().contains(&here));
+}
+
+#[cfg(not(windows))]
+pub fn clicks_on_card(_window: &Window, _card: &Card) {}
+
+/// Shown above everything with no frame, and never given the keyboard, even by a click.
+#[cfg(windows)]
+fn float(window: &Window, bounds: Bounds<gpui::Pixels>) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let Some(hwnd) = native(window) else { return };
+    let scale = window.scale_factor();
+    let pixels = |p: gpui::Pixels| (f32::from(p) * scale).round() as i32;
+    unsafe {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, WS_POPUP.0 as isize);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE.0 as isize);
+        let flags = SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW;
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), pixels(bounds.origin.x), pixels(bounds.origin.y), pixels(bounds.size.width), pixels(bounds.size.height), flags);
+    }
+}
+
+// The pieces never take focus on Windows, and the pointer's shape is each window's own.
 #[cfg(not(target_os = "macos"))]
 pub fn hand_cursor(_on: bool) {}
 
 #[cfg(not(target_os = "macos"))]
-fn click_through(_window: &Window) {}
-
-#[cfg(not(target_os = "macos"))]
 pub fn give_back_keyboard(_window: &Window) {}
 
-#[cfg(not(target_os = "macos"))]
-fn no_shadow(_window: &Window) {}
+#[cfg(target_os = "linux")]
+pub fn fade(_window: &Window, _visible: bool) {}
+
+#[cfg(target_os = "linux")]
+fn click_through(_window: &Window, _on: bool) {}
+
+#[cfg(target_os = "linux")]
+fn float(_window: &Window, _bounds: Bounds<gpui::Pixels>) {}

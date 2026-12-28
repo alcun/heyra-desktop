@@ -30,6 +30,8 @@ mod sound;
 
 // The orb draws with Metal, so elsewhere it says there's none for now.
 mod gpu_orb;
+#[cfg(windows)]
+mod orb_windows;
 #[cfg_attr(windows, path = "windows/login.rs")]
 #[cfg_attr(target_os = "linux", path = "linux/login.rs")]
 mod login;
@@ -320,10 +322,10 @@ fn main() {
         println!("ok");
         return;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     if args.len() == 4 && args[1] == "--orb-png" {
         // `heyra --orb-png out.png <voice 0..1 | writing>`: one GPU orb frame, timed.
-        let gpu = gpu_orb::Gpu::new().expect("metal");
+        let gpu = gpu_orb::Gpu::new().expect("a GPU");
         let writing = args[3] == "writing";
         let voice: f32 = args[3].parse().unwrap_or(0.0);
         let size = 340u64;
@@ -817,13 +819,13 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
                             s.held = None;
                             s.toast = Some(("Copied".into(), String::new(), Instant::now()));
                         } else if let (Some((text, at)), Some(centre)) = (fresh, orb.centre()) {
-                            let view = ui::Held { text: text.clone(), clicked: held_clicked.clone() };
+                            let view = ui::Held { text: text.clone(), clicked: held_clicked.clone(), card: Default::default() };
                             held = ui::open_held(cx, centre, 70., view).map(|h| (h, *at));
                         }
                     }
                     // The words so far, above the orb; redrawn only when they change.
                     if caption.is_none() && !draft.is_empty() && let Some(centre) = orb.centre() {
-                        let view = ui::Caption { text: String::new(), closed: words_closed.clone() };
+                        let view = ui::Caption { text: String::new(), closed: words_closed.clone(), card: Default::default() };
                         // Closer under the orb at the top: it hangs below the menu bar, not above the Dock.
                         let above = if gpu_orb::ORB_TOP.load(std::sync::atomic::Ordering::Relaxed) { 78. } else { 140. };
                         caption = ui::open_caption(cx, centre, above, view).map(|h| (h, String::new()));
@@ -844,6 +846,12 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
                             caption_shown = !draft.is_empty();
                             let _ = h.update(cx, |_, window, _| ui::fade(window, caption_shown));
                         }
+                    }
+                    if let Some((h, _)) = &held {
+                        let _ = h.update(cx, |held, window, _| ui::clicks_on_card(window, &held.card));
+                    }
+                    if caption_shown && let Some((h, _)) = &caption {
+                        let _ = h.update(cx, |caption, window, _| ui::clicks_on_card(window, &caption.card));
                     }
                     for ((_, _, cmd), clicked) in buttons.iter().zip(&pressed) {
                         if clicked.replace(false) {
@@ -893,7 +901,7 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
                         Some(tray::Action::Quit) => quit(cx),
                         None => {}
                     }
-                    // No orb on Windows or Linux yet: the tray icon shows Heyra listening instead.
+                    // Windows and Linux: the tray icon shows Heyra listening too.
                     #[cfg(not(target_os = "macos"))]
                     if let Some(t) = &tray
                         && tray_lit != (phase == Phase::Listening)
