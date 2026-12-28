@@ -8,7 +8,9 @@ Speech model: NVIDIA Parakeet TDT 0.6B v3
 
 Speech model: Underdog Bark 3.0 Clean, by Conway Research
   https://huggingface.co/ConwayResearch/Underdog-Bark-3.0-Clean
-  Licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+  Licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) as of revision
+  6d34ed86 (15 October 2026), the one Heyra uses. Conway Research has licensed it
+  CC BY-NC 4.0 since 5 November 2026.
   They derive from nvidia/parakeet-tdt-0.6b-v3 ((c) NVIDIA Corporation) and
   moondream/parakeet-ultra ((c) Moondream), both CC BY 4.0.
   Changes: Heyra unpacks Conway Research's model.bark weights, places them in

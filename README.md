@@ -71,19 +71,19 @@ put back.
 
 <img src="docs/words-box.webp" alt="The words box, showing a sentence as it's spoken" width="560">
 
-If there's nowhere to type, Heyra keeps the take on a card for you to copy.
+If there's nowhere to type, Heyra keeps the take on a card for you to copy (Mac and Windows).
 
 <img src="docs/copy-card.webp" alt="A card reading Nowhere to type, with the take and a Copy button" width="460">
 
 - Esc cancels a take
 - Double-tap fn to talk hands-free; tap again to stop
-- Any key, combo or extra mouse button can be push-to-talk, in Settings
+- On the Mac, any key, combo or extra mouse button can be push-to-talk, in Settings
 - Say "press enter", "new line" or "new paragraph"; "scratch that" undoes the last take
 - In a terminal, takes don't end in a full stop
 - History keeps every take, with its app, model and timing; click one to copy it
 - The Dictionary fixes misheard words: `a cappy bar => capybara`
 - Plug in any microphone and Heyra switches to it
-- While dictating: mute or lower the Mac's sound
+- While dictating: mute or lower the sound (Mac and Linux)
 - The orb can sit at the bottom or the top of the screen
 - Takes can run to 30 minutes
 
