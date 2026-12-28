@@ -58,7 +58,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+# GPUI 0.2.2 needs an xattr crate that doesn't build on Linux with a newer libc.
+libc = ">=0.2.150, <0.2.187"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
