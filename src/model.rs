@@ -37,9 +37,7 @@ pub const PARAKEET: Model = Model {
     ],
 };
 
-pub const BARK    // An empty variable counts as not set.
-    let locale = ["LC_ALL", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|l| !l.is_empty()))?;
-CLEAN: Model = Model {
+pub const BARK_CLEAN: Model = Model {
     id: "bark-3.0-clean",
     name: "Bark 3.0 Clean",
     note: "English, no um or uh",
@@ -114,7 +112,8 @@ fn first_language() -> Option<String> {
 /// The locale, "en_GB.UTF-8", as "en-GB".
 #[cfg(target_os = "linux")]
 fn first_language() -> Option<String> {
-    let locale = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).ok()?;
+    // An empty variable counts as not set.
+    let locale = ["LC_ALL", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|l| !l.is_empty()))?;
     let language = locale.split('.').next()?.replace('_', "-");
     (language != "C" && language != "POSIX").then_some(language)
 }
