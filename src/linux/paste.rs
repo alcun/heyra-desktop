@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::Duration;
 
-use arboard::{Clipboard, GetExtLinux, LinuxClipboardKind, SetExtLinux};
+use arboard::{Clipboard, LinuxClipboardKind, SetExtLinux};
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, EventType, InputEvent, KeyCode};
 
@@ -64,20 +64,16 @@ pub fn paste(text: &str) -> Result<(), String> {
         *clipboard = Some(Clipboard::new().map_err(|e| e.to_string())?);
     }
     let clipboard = clipboard.as_mut().ok_or("no clipboard")?;
-    let previous = clipboard.get().clipboard(LinuxClipboardKind::Clipboard).text().ok();
-    let selected = clipboard.get().clipboard(LinuxClipboardKind::Primary).text().ok();
+    let previous = crate::clipboard::keep(clipboard, LinuxClipboardKind::Clipboard);
+    let selected = crate::clipboard::keep(clipboard, LinuxClipboardKind::Primary);
     clipboard.set().clipboard(LinuxClipboardKind::Clipboard).exclude_from_history().text(text).map_err(|e| e.to_string())?;
     // Not every desktop has a selection clipboard.
     let _ = clipboard.set().clipboard(LinuxClipboardKind::Primary).exclude_from_history().text(text);
     sleep(Duration::from_millis(50));
     let sent = chord(Some(KeyCode::KEY_LEFTSHIFT), KeyCode::KEY_INSERT.0);
     sleep(RESTORE_AFTER);
-    if let Some(previous) = previous {
-        let _ = clipboard.set().clipboard(LinuxClipboardKind::Clipboard).exclude_from_history().text(previous);
-    }
-    if let Some(selected) = selected {
-        let _ = clipboard.set().clipboard(LinuxClipboardKind::Primary).exclude_from_history().text(selected);
-    }
+    crate::clipboard::put_back(clipboard, LinuxClipboardKind::Clipboard, previous);
+    crate::clipboard::put_back(clipboard, LinuxClipboardKind::Primary, selected);
     sent
 }
 

@@ -50,15 +50,12 @@ pub fn tap(code: u16, command: bool) -> Result<(), String> {
 
 pub fn paste(text: &str) -> Result<(), String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    let previous = clipboard.get_text().ok();
+    let previous = crate::clipboard::keep(&mut clipboard, ());
     clipboard.set().exclude_from_monitoring().text(text).map_err(|e| e.to_string())?;
     sleep(Duration::from_millis(30));
     let sent = chord(Some(VK_CONTROL), V) || chord(Some(VK_SHIFT), VK_INSERT);
     sleep(RESTORE_AFTER);
-    if let Some(previous) = previous {
-        // Already in Win+V history from when it was copied: don't add it twice.
-        let _ = clipboard.set().exclude_from_monitoring().text(previous);
-    }
+    crate::clipboard::put_back(&mut clipboard, (), previous);
     sent.then_some(()).ok_or_else(|| "Windows refused the keystrokes".into())
 }
 

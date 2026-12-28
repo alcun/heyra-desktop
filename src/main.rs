@@ -5,6 +5,7 @@
 // No console window on Windows: Heyra lives in the notification area.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod clipboard;
 mod engine;
 mod model;
 mod record;

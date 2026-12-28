@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release --locked
+      - run: cargo test --release --locked -- --ignored
       # Signed ad hoc: checks that the packaging works, not for publishing.
       - run: HEYRA_SIGN=- ./bundle.sh && ./packaging/dmg.sh
 
@@ -30,6 +31,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release --locked
+      - run: cargo test --release --locked -- --ignored
       - run: cargo build --release --locked
       - name: Installer
         shell: bash
@@ -69,6 +71,8 @@ jobs:
       # The runner's own locale is plain C, which names no language.
       - run: cargo test --release --locked
         env: { LANG: en_GB.UTF-8 }
+      # The tests that use the real clipboard.
+      - run: xvfb-run -a cargo test --release --locked -- --ignored
       - run: cargo build --release --locked
       - run: ./packaging/appimage.sh
       - name: Start it

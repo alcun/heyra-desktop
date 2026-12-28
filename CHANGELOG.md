@@ -16,6 +16,8 @@
   before it, so takes no longer run together (Mac and Windows).
 - The sidebar says when a newer version is out, and links to it, if Homebrew doesn't
   update Heyra for you.
+- Pasting puts back whatever was on the clipboard: files, pictures and formatted text, not
+  only plain text.
 - With no microphone, Heyra waits for one to be plugged in instead of giving up.
 - Opening Heyra while it's running brings up its window, and at login it starts without
   one (Windows and Linux).

@@ -216,16 +216,6 @@ fn open_mic(state: &Shared, name: Option<&str>) -> Option<Recorder> {
     }
 }
 
-/// No microphone at all: wait until one is plugged in.
-fn wait_for_mic(state: &Shared) -> Recorder {
-    loop {
-        if let Some(recorder) = open_mic(state, None) {
-            return recorder;
-        }
-        std::thread::sleep(MIC_SCAN);
-    }
-}
-
 /// How long the finished text stays above the orb after it's pasted.
 const CAPTION_LINGERS: Duration = Duration::from_millis(1600);
 
@@ -522,6 +512,8 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
     // Microphones come and go: a new one is switched to, as other dictation apps do.
     let mut known: Vec<String> = state.lock().unwrap().devices.iter().map(|m| m.name.clone()).collect();
     let mut scanned = Instant::now();
+    // With no microphone, one is looked for every couple of seconds.
+    let mut mic_tried = Instant::now();
     // A switch Heyra made by itself is said above the dot once it has happened.
     let mut announce = false;
     loop {
@@ -553,6 +545,15 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
                 }
                 known = names;
                 state.lock().unwrap().devices = mics;
+            }
+        }
+        if recorder.is_silent() && mic_tried.elapsed() > MIC_SCAN {
+            mic_tried = Instant::now();
+            if let Some(found) = open_mic(&state, None) {
+                recorder = found;
+                announce = false;
+                state.lock().unwrap().toast = Some(("Using".into(), recorder.device_name.clone(), Instant::now()));
+                ready(&state);
             }
         }
         // A TING's squeeze is push-to-talk, like fn; its buttons press Enter and undo.
@@ -623,6 +624,8 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
                 finish(&state, &engine, ahead.take(), &recorder, true, &mut mute);
                 ready(&state);
             }
+            // Nothing to hear with yet.
+            Cmd::Key(Key::Down) if recorder.is_silent() => {}
             Cmd::Key(Key::Down) if !recording => {
                 recorder.set_live(true);
                 recording = true;
@@ -686,15 +689,14 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
                     s.mic = name.clone();
                     s.ting_heard = false;
                 }
-                recorder = match open_mic(&state, name.as_deref()) {
-                    Some(r) => r,
-                    None => {
-                        let mic = wait_for_mic(&state);
-                        // Keys pressed while there was nothing to hear with.
-                        while cmds.try_recv().is_ok() {}
-                        mic
-                    }
-                };
+                recorder = open_mic(&state, name.as_deref())
+                    .or_else(|| open_mic(&state, None))
+                    .unwrap_or_else(Recorder::silent);
+                mic_tried = Instant::now();
+                // The window keeps saying what's wrong until a microphone turns up.
+                if recorder.is_silent() {
+                    continue;
+                }
                 if std::mem::take(&mut announce) {
                     state.lock().unwrap().toast = Some(("Using".into(), recorder.device_name.clone(), Instant::now()));
                 }

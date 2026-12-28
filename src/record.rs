@@ -10,7 +10,8 @@ use cpal::{FromSample, SampleFormat};
 const PRE_ROLL_SECS: f32 = 0.3;
 
 pub struct Recorder {
-    stream: cpal::Stream,
+    /// None: no microphone, so nothing is heard until there's one to open.
+    stream: Option<cpal::Stream>,
     /// The stream is running (not paused between takes).
     live: AtomicBool,
     shared: Arc<Shared>,
@@ -68,7 +69,24 @@ impl Recorder {
             other => return Err(format!("unsupported sample format {other}")),
         }?;
         stream.play().map_err(|e| format!("start microphone: {e}"))?;
-        Ok(Self { stream, live: AtomicBool::new(true), shared, sample_rate, device_name })
+        Ok(Self { stream: Some(stream), live: AtomicBool::new(true), shared, sample_rate, device_name })
+    }
+
+    /// Stands in while there's no microphone.
+    pub fn silent() -> Self {
+        let shared = Shared {
+            recording: AtomicBool::new(false),
+            level: AtomicU32::new(0),
+            buffer: Mutex::new(Vec::new()),
+            pre_roll: 0,
+            ting: None,
+            ting_events: Mutex::new(Vec::new()),
+        };
+        Self { stream: None, live: AtomicBool::new(false), shared: Arc::new(shared), sample_rate: 16_000, device_name: String::new() }
+    }
+
+    pub fn is_silent(&self) -> bool {
+        self.stream.is_none()
     }
 
     /// 0..1, roughly how loud the microphone is right now.
@@ -82,15 +100,16 @@ impl Recorder {
     /// Run or pause the microphone. Paused, macOS's mic light goes out; on waking,
     /// the old audio is dropped so a take doesn't start with a stale moment.
     pub fn set_live(&self, on: bool) {
+        let Some(stream) = &self.stream else { return };
         if self.live.swap(on, Ordering::Relaxed) == on {
             return;
         }
         if on {
             self.shared.buffer.lock().unwrap().clear();
-            if let Err(e) = self.stream.play() {
+            if let Err(e) = stream.play() {
                 crate::store::log(&format!("microphone wake: {e}"));
             }
-        } else if let Err(e) = self.stream.pause() {
+        } else if let Err(e) = stream.pause() {
             crate::store::log(&format!("microphone rest: {e}"));
         }
     }

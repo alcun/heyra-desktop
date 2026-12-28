@@ -69,7 +69,7 @@ pub fn nowhere_to_type() -> bool {
 
 pub fn paste(text: &str) -> Result<(), String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    let previous = clipboard.get_text().ok();
+    let previous = crate::clipboard::keep(&mut clipboard, ());
     clipboard.set_text(text).map_err(|e| e.to_string())?;
     sleep(Duration::from_millis(30));
 
@@ -90,9 +90,7 @@ pub fn paste(text: &str) -> Result<(), String> {
 
     // Give the app time to read the clipboard before putting the old one back.
     sleep(Duration::from_millis(300));
-    if let Some(previous) = previous {
-        let _ = clipboard.set_text(previous);
-    }
+    crate::clipboard::put_back(&mut clipboard, (), previous);
     Ok(())
 }
 
