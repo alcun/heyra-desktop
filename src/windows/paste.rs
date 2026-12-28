@@ -48,12 +48,16 @@ pub fn tap(code: u16, command: bool) -> Result<(), String> {
     chord(command.then_some(VK_CONTROL), code).then_some(()).ok_or_else(|| "Windows refused the key".into())
 }
 
+/// Terminals where Ctrl+V isn't paste (Git Bash is mintty).
+const SHIFT_INSERT: [&str; 3] = ["mintty", "alacritty", "wezterm-gui"];
+
 pub fn paste(text: &str) -> Result<(), String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     let previous = crate::clipboard::keep(&mut clipboard, ());
     clipboard.set().exclude_from_monitoring().text(text).map_err(|e| e.to_string())?;
     sleep(Duration::from_millis(30));
-    let sent = chord(Some(VK_CONTROL), V) || chord(Some(VK_SHIFT), VK_INSERT);
+    let shift_insert = foreground_exe().is_some_and(|exe| SHIFT_INSERT.contains(&exe.to_lowercase().as_str()));
+    let sent = (!shift_insert && chord(Some(VK_CONTROL), V)) || chord(Some(VK_SHIFT), VK_INSERT);
     sleep(RESTORE_AFTER);
     crate::clipboard::put_back(&mut clipboard, (), previous);
     sent.then_some(()).ok_or_else(|| "Windows refused the keystrokes".into())
