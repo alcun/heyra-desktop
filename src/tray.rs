@@ -5,7 +5,7 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuIt
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 pub use super::tray_mark::Action;
-use super::tray_mark::{SIZE, mark};
+use super::tray_mark::{SIZE, Switch, mark};
 
 pub struct Tray {
     _icon: TrayIcon,
@@ -14,6 +14,7 @@ pub struct Tray {
     paste_last: MenuItem,
     /// Voice model: one tick per listed model.
     models: Vec<(&'static str, CheckMenuItem)>,
+    switches: [CheckMenuItem; 4],
     quit: MenuItem,
 }
 
@@ -34,8 +35,13 @@ impl Tray {
         for (_, item) in &models {
             voice.append(item).ok()?;
         }
+        let switches = Switch::ALL.map(|s| CheckMenuItem::new(s.name(), true, s.on(), None));
         let menu = Menu::new();
-        menu.append_items(&[&open, &paste_last, &voice, &settings, &PredefinedMenuItem::separator(), &quit]).ok()?;
+        menu.append_items(&[&open, &paste_last, &PredefinedMenuItem::separator()]).ok()?;
+        for item in &switches {
+            menu.append(item).ok()?;
+        }
+        menu.append_items(&[&PredefinedMenuItem::separator(), &voice, &settings, &PredefinedMenuItem::separator(), &quit]).ok()?;
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_tooltip(if cfg!(windows) { "Heyra: hold right Ctrl and talk" } else { "Heyra: hold fn and talk" });
@@ -44,7 +50,7 @@ impl Tray {
         #[cfg(windows)]
         let icon = icon.with_icon(self::icon([255, 255, 255]));
         let icon = icon.build().ok()?;
-        Some(Self { _icon: icon, open, settings, paste_last, models, quit })
+        Some(Self { _icon: icon, open, settings, paste_last, models, switches, quit })
     }
 
     pub fn poll(&self) -> Option<Action> {
@@ -57,6 +63,8 @@ impl Tray {
             Some(Action::PasteLast)
         } else if event.id == *self.quit.id() {
             Some(Action::Quit)
+        } else if let Some(i) = self.switches.iter().position(|item| event.id == *item.id()) {
+            Some(Action::Flip(Switch::ALL[i]))
         } else {
             self.models.iter().find(|(_, item)| event.id == *item.id()).map(|(id, _)| Action::UseModel(id))
         }
@@ -66,6 +74,13 @@ impl Tray {
     #[cfg(windows)]
     pub fn show_listening(&self, on: bool) {
         let _ = self._icon.set_icon(Some(icon(if on { super::tray_mark::GOLD } else { [255, 255, 255] })));
+    }
+
+    /// Tick what's on.
+    pub fn show_switches(&self) {
+        for (switch, item) in Switch::ALL.iter().zip(&self.switches) {
+            item.set_checked(switch.on());
+        }
     }
 
     /// Tick the model in use (none for a folder of your own).

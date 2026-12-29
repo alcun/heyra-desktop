@@ -558,6 +558,7 @@ impl DictEdit {
 struct Slow {
     mac_default: String,
     login: bool,
+    screens: Vec<String>,
     here: Vec<bool>,
     dictionary: Vec<(String, String)>,
 }
@@ -567,6 +568,7 @@ impl Slow {
         Slow {
             mac_default: crate::mics::default_name().unwrap_or_else(|| "none".into()),
             login: crate::login::enabled(),
+            screens: crate::gpu_orb::screens(),
             here: model::ALL.iter().map(|m| m.find().is_some()).collect(),
             dictionary: store::load_dictionary(),
         }
@@ -900,6 +902,7 @@ impl Main {
         }
         (crate::hotkey::recording(), crate::hotkey::button().map(crate::hotkey::name)).hash(&mut h);
         (crate::sound::enabled(), KEEP_MIC_READY.load(Ordering::Relaxed), MUTE_WHILE_TALKING.load(Ordering::Relaxed), SHOW_WORDS.load(Ordering::Relaxed), is_light()).hash(&mut h);
+        (crate::gpu_orb::ORB_ON.load(Ordering::Relaxed), crate::worker::DICTATION.load(Ordering::Relaxed)).hash(&mut h);
         crate::update::status().hash(&mut h);
         h.finish()
     }
@@ -1504,15 +1507,32 @@ impl Main {
                     self.dropdown("talking", "While dictating", names[now as usize].into(), None, items, cx)
                 },
                 {
-                    let top = crate::gpu_orb::ORB_TOP.load(Ordering::Relaxed);
-                    let names = ["Bottom", "Top"];
-                    let items = self.choices("orb-spot", &names, top as usize, |i| {
-                        crate::gpu_orb::ORB_TOP.store(i == 1, Ordering::Relaxed);
-                        store::save_settings(&store::Settings { orb_top: i == 1, ..store::load_settings() });
+                    use crate::gpu_orb::{ORB_ON, ORB_TOP};
+                    let names = ["Bottom", "Top", "Off"];
+                    let now = if ORB_ON.load(Ordering::Relaxed) { ORB_TOP.load(Ordering::Relaxed) as usize } else { 2 };
+                    let items = self.choices("orb-spot", &names, now, |i| {
+                        // Off keeps its spot for when it's back.
+                        let top = if i == 2 { ORB_TOP.load(Ordering::Relaxed) } else { i == 1 };
+                        ORB_TOP.store(top, Ordering::Relaxed);
+                        ORB_ON.store(i != 2, Ordering::Relaxed);
+                        store::save_settings(&store::Settings { orb_top: top, orb: i != 2, ..store::load_settings() });
                     }, cx);
-                    self.dropdown("orb-spot", "Orb", names[top as usize].into(), None, items, cx)
+                    self.dropdown("orb-spot", "Orb", names[now].into(), None, items, cx)
                 },
         ];
+        // Which screen, when there's more than one.
+        let screens = self.slow.screens.clone();
+        if screens.len() > 1 + cfg!(target_os = "linux") as usize {
+            let now = crate::screens::chosen().and_then(|c| screens.iter().position(|s| *s == c)).unwrap_or(0);
+            let current = screens[now].clone();
+            let names = screens.clone();
+            let items = self.choices("orb-screen", &screens, now, move |i| {
+                let screen = (i > 0).then(|| names[i].clone());
+                *crate::screens::ORB_SCREEN.lock().unwrap() = screen.clone();
+                store::save_settings(&store::Settings { orb_screen: screen, ..store::load_settings() });
+            }, cx);
+            dictation.push(self.dropdown("orb-screen", "Orb's screen", current, None, items, cx));
+        }
         // No control over the volume on Windows yet, and not every Linux desktop shows the orb.
         if cfg!(windows) {
             dictation.remove(1);
@@ -1611,12 +1631,13 @@ impl Main {
     }
 
     /// A dropdown's options as menu rows, the current one marked; `pick` gets the index.
-    fn choices(&self, id: &'static str, names: &[&'static str], current: usize, pick: fn(usize), cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn choices(&self, id: &'static str, names: &[impl AsRef<str>], current: usize, pick: impl Fn(usize) + Clone + 'static, cx: &mut Context<Self>) -> Vec<AnyElement> {
         names
             .iter()
             .enumerate()
             .map(|(i, name)| {
                 let selected = i == current;
+                let pick = pick.clone();
                 div()
                     .id((id, i))
                     .flex()
@@ -1641,7 +1662,7 @@ impl Main {
                             .border_color(rgb(if selected { p().gold } else { p().dim }))
                             .when(selected, |d| d.bg(rgb(p().gold))),
                     )
-                    .child(div().flex_1().text_size(px(15.)).text_color(rgb(if selected { p().ink } else { p().slate })).child(*name))
+                    .child(div().flex_1().text_size(px(15.)).text_color(rgb(if selected { p().ink } else { p().slate })).child(name.as_ref().to_string()))
                     .into_any_element()
             })
             .collect()
@@ -1960,6 +1981,7 @@ impl Render for Main {
                         Phase::Listening => "Listening",
                         Phase::Transcribing => "Writing",
                         Phase::Loading => "Loading",
+                        Phase::Ready if !crate::worker::DICTATION.load(Ordering::Relaxed) => "Dictation off",
                         Phase::Ready => if cfg!(target_os = "macos") { "Ready · fn" } else { "Ready · right Ctrl" },
                         Phase::Error => "Check Home",
                     }).opacity(shown)))
@@ -2602,7 +2624,7 @@ impl Render for Hotspot {
 // the app setting. Linux draws them itself (linux/overlay.rs), so nothing opens there.
 
 /// Is there an orb on this desktop?
-fn has_orb() -> bool {
+pub fn has_orb() -> bool {
     #[cfg(target_os = "linux")]
     return crate::overlay::UP.load(Ordering::Relaxed);
     #[cfg(not(target_os = "linux"))]
@@ -2678,7 +2700,8 @@ pub fn clicks_on_card(window: &Window, card: &Card) {
 fn float(window: &Window, bounds: Bounds<gpui::Pixels>, cx: &mut App) {
     use windows::Win32::UI::WindowsAndMessaging::*;
     let Some(hwnd) = native(window) else { return };
-    let scale = window.scale_factor();
+    // The orb's screen can have another scale than the one GPUI made the window on.
+    let scale = crate::orb::scale() as f32;
     let pixels = move |p: gpui::Pixels| (f32::from(p) * scale).round() as i32;
     // Afterwards, not now: Windows tells GPUI the new size at once, and GPUI misses it
     // while it's still in here.
@@ -2687,8 +2710,10 @@ fn float(window: &Window, bounds: Bounds<gpui::Pixels>, cx: &mut App) {
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | (WS_EX_NOACTIVATE | WS_EX_LAYERED).0 as isize);
         // Layered, so `click_through` works; a layered window shows nothing until this.
         let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
-        let flags = SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW;
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), pixels(bounds.origin.x), pixels(bounds.origin.y), pixels(bounds.size.width), pixels(bounds.size.height), flags);
+        // Twice: moved to a screen with another scale, Windows has GPUI resize the window by it.
+        for flags in [SWP_NOACTIVATE | SWP_FRAMECHANGED, SWP_NOACTIVATE | SWP_SHOWWINDOW] {
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), pixels(bounds.origin.x), pixels(bounds.origin.y), pixels(bounds.size.width), pixels(bounds.size.height), flags);
+        }
     })
     .detach();
 }

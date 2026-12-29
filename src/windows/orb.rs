@@ -3,15 +3,16 @@
 
 use std::cell::RefCell;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use windows::Win32::Foundation::{COLORREF, HMODULE, HWND, POINT, RECT, SIZE};
+use windows::Win32::Foundation::{COLORREF, HMODULE, HWND, LPARAM, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, ID3DBlob};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-    DeleteObject, HBITMAP, HDC, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, SelectObject,
+    DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, HBITMAP, HDC, HMONITOR, MONITORINFO, SelectObject,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -181,6 +182,8 @@ fn canvas(dc: HDC, side: i32) -> Result<(HBITMAP, *mut u8), String> {
     }
 }
 
+const MONITORINFOF_PRIMARY: u32 = 1;
+
 /// A see-through, click-through window at the bottom centre, above the taskbar.
 pub struct Overlay {
     window: HWND,
@@ -196,29 +199,64 @@ pub struct Overlay {
     visible: bool,
 }
 
-/// Pixels to a point on the main screen.
-fn scale() -> f64 {
-    let (mut dpi, mut same) = (96, 96);
-    let _ = unsafe { GetDpiForMonitor(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
-    dpi as f64 / 96.0
+/// Pixels to a point on the orb's screen, as an f64's bits. Kept, as it's asked for each frame.
+static SCALE: AtomicU64 = AtomicU64::new(1f64.to_bits());
+
+pub fn scale() -> f64 {
+    f64::from_bits(SCALE.load(Ordering::Relaxed))
 }
 
-/// The orb's side and corner in pixels, and its centre in points.
-fn spot(top: bool) -> (i32, POINT, (f64, f64)) {
-    let side = (SIDE * scale()).round() as i32;
-    let mut work = RECT::default(); // the main screen without the taskbar
-    let _ = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as _), Default::default()) };
-    let gap = |points: f64| (points * scale()) as i32;
+/// Every screen, the main one first.
+fn monitors() -> Vec<(HMONITOR, MONITORINFO)> {
+    unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, found: LPARAM) -> windows::core::BOOL {
+        unsafe { (*(found.0 as *mut Vec<HMONITOR>)).push(monitor) };
+        true.into()
+    }
+    let mut found: Vec<HMONITOR> = Vec::new();
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut found as *mut _ as isize)) };
+    let mut all: Vec<_> = found
+        .into_iter()
+        .filter_map(|monitor| {
+            let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then_some((monitor, info))
+        })
+        .collect();
+    all.sort_by_key(|(_, info)| info.dwFlags & MONITORINFOF_PRIMARY == 0);
+    all
+}
+
+fn areas(monitors: &[(HMONITOR, MONITORINFO)]) -> Vec<crate::screens::Area> {
+    let area = |r: RECT| (r.left as f64, r.top as f64, (r.right - r.left) as f64, (r.bottom - r.top) as f64);
+    monitors.iter().map(|(_, info)| area(info.rcMonitor)).collect()
+}
+
+/// The screens the orb can go on.
+pub fn screens() -> Vec<String> {
+    crate::screens::names(&areas(&monitors()))
+}
+
+/// The orb's side and corner in pixels, and its centre in points. None while Windows has no
+/// screen to show it on.
+fn spot(top: bool) -> Option<(i32, POINT, (f64, f64))> {
+    let all = monitors();
+    let (monitor, info) = all.get(crate::screens::pick(&areas(&all)))?;
+    let (mut dpi, mut same) = (96, 96);
+    let _ = unsafe { GetDpiForMonitor(*monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
+    let scale = dpi as f64 / 96.0;
+    SCALE.store(scale.to_bits(), Ordering::Relaxed);
+    let work = info.rcWork; // the screen without the taskbar
+    let side = (SIDE * scale).round() as i32;
+    let gap = |points: f64| (points * scale) as i32;
     let corner = POINT { x: (work.left + work.right - side) / 2, y: if top { work.top + gap(6.0) } else { work.bottom - side - gap(18.0) } };
-    let centre = |at: i32| (at + side / 2) as f64 / scale();
-    (side, corner, (centre(corner.x), centre(corner.y)))
+    let centre = |at: i32| (at + side / 2) as f64 / scale;
+    Some((side, corner, (centre(corner.x), centre(corner.y))))
 }
 
 impl Overlay {
     /// Must be called on the main thread.
     pub fn new() -> Result<Self, String> {
         let gpu = Gpu::new()?;
-        let (side, corner, centre) = spot(crate::gpu_orb::ORB_TOP.load(std::sync::atomic::Ordering::Relaxed));
+        let (side, corner, centre) = spot(crate::gpu_orb::ORB_TOP.load(Ordering::Relaxed)).ok_or("no screen to show it on")?;
         unsafe {
             let look = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
             let window = CreateWindowExW(look, w!("Static"), w!("Heyra orb"), WS_POPUP, corner.x, corner.y, side, side, None, None, None, None).map_err(why)?;
@@ -228,10 +266,10 @@ impl Overlay {
         }
     }
 
-    /// Go to the top or bottom spot, wherever that is now: the taskbar, the screen or its
+    /// Go to the top or bottom spot, wherever that is now: the taskbar, the screens or their
     /// scale may have changed. True if it moved, and needs drawing again.
     pub fn place(&mut self, top: bool) -> bool {
-        let (side, corner, centre) = spot(top);
+        let Some((side, corner, centre)) = spot(top) else { return false };
         if (side, corner) == (self.side, self.corner) {
             return false;
         }

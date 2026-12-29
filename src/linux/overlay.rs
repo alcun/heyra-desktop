@@ -14,18 +14,27 @@ use std::time::{Duration, Instant};
 
 use cosmic_text::{Attrs, Buffer, Color as Ink, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use tiny_skia::{Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, Point, PremultipliedColorU8, SpreadMode, Stroke, Transform};
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::globals::{Global, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_buffer, wl_compositor, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::cursor_shape::v1::client::{wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
-use crate::gpu_orb::{Gpu, Motion, ORB_TOP};
+use crate::gpu_orb::{Gpu, Motion, ORB_ON, ORB_TOP};
 use crate::ui::{CREAM, GOLD, GROUND, HAIR, SANS, SLATE};
 use crate::worker::{Cmd, Phase, Shared};
 
 /// The overlay is up: Settings shows its choices.
 pub static UP: AtomicBool = AtomicBool::new(false);
+
+/// The screens it can go on, by name.
+static SCREENS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The screens the orb can go on. Wayland doesn't say which is the main one, so the first
+/// choice leaves it to the desktop.
+pub fn screens() -> Vec<String> {
+    [vec!["Automatic".to_string()], SCREENS.lock().unwrap().clone()].concat()
+}
 
 /// The surface, in points: room for two lines of words above the orb.
 const WIDTH: f32 = 640.;
@@ -38,18 +47,25 @@ const FROM_EDGE: f32 = 78.;
 const FRAME: Duration = Duration::from_millis(16);
 
 pub fn start(state: Shared, tx: Sender<Cmd>) {
-    ORB_TOP.store(crate::store::load_settings().orb_top, Ordering::Relaxed);
     std::thread::spawn(move || {
         loop {
             let ran = run(&state, &tx);
             UP.store(false, Ordering::Relaxed);
             match ran {
+                // Another screen was chosen, or the one chosen is back.
+                Ok(End::Moved) => {}
                 // The screen it was on has gone: open on another.
-                Ok(()) => std::thread::sleep(Duration::from_secs(1)),
+                Ok(End::Closed) => std::thread::sleep(Duration::from_secs(1)),
                 Err(e) => return crate::store::log(&format!("orb: {e}")),
             }
         }
     });
+}
+
+/// Why the surface came down.
+enum End {
+    Moved,
+    Closed,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -100,8 +116,25 @@ impl Cards {
     }
 }
 
+/// A screen.
+struct Screen {
+    output: wl_output::WlOutput,
+    /// "DP-1, DELL U2720Q".
+    connector: String,
+    model: String,
+    scale: u32,
+}
+
+impl Screen {
+    fn name(&self) -> String {
+        if self.model.is_empty() { self.connector.clone() } else { format!("{}, {}", self.connector, self.model) }
+    }
+}
+
 #[derive(Default)]
 struct Wayland {
+    /// By the number the compositor announced each as.
+    screens: std::collections::BTreeMap<u32, Screen>,
     /// Closed by the compositor: its screen went away.
     closed: bool,
     configured: bool,
@@ -112,7 +145,26 @@ struct Wayland {
     clicked: Option<(f64, f64)>,
 }
 
-fn run(state: &Shared, tx: &Sender<Cmd>) -> Result<(), String> {
+impl Wayland {
+    fn add_screen(&mut self, registry: &wl_registry::WlRegistry, global: &Global, qh: &QueueHandle<Self>) {
+        if global.interface == "wl_output" && global.version >= 2 {
+            let output = registry.bind(global.name, global.version.min(4), qh, global.name);
+            self.screens.insert(global.name, Screen { output, connector: String::new(), model: String::new(), scale: 1 });
+        }
+    }
+
+    /// The chosen screen, if there is one and it's plugged in.
+    fn chosen(&self) -> Option<u32> {
+        let name = crate::screens::chosen()?;
+        self.screens.iter().find(|(_, s)| s.name() == name).map(|(id, _)| *id)
+    }
+
+    fn publish(&self) {
+        *SCREENS.lock().unwrap() = self.screens.values().filter(|s| !s.connector.is_empty()).map(Screen::name).collect();
+    }
+}
+
+fn run(state: &Shared, tx: &Sender<Cmd>) -> Result<End, String> {
     let why = |e: &dyn std::fmt::Display| e.to_string();
     let connection = Connection::connect_to_env().map_err(|_| "no Wayland here, so the tray icon shows Heyra listening")?;
     let (globals, mut queue) = registry_queue_init::<Wayland>(&connection).map_err(|e| why(&e))?;
@@ -123,16 +175,21 @@ fn run(state: &Shared, tx: &Sender<Cmd>) -> Result<(), String> {
     let shm: wl_shm::WlShm = globals.bind(&qh, 1..=1, ()).map_err(|e| why(&e))?;
     let _seat: Option<wl_seat::WlSeat> = globals.bind(&qh, 1..=7, ()).ok();
     let gpu = Gpu::new()?;
-    // Older compositors don't tell a surface its scale: go by the screens' then.
-    if compositor.version() < 6 {
-        for g in globals.contents().clone_list().iter().filter(|g| g.interface == "wl_output" && g.version >= 2) {
-            globals.registry().bind::<wl_output::WlOutput, _, _>(g.name, 2, &qh, ());
-        }
-    }
 
     let mut wl = Wayland { scale: 1, shapes: globals.bind(&qh, 1..=1, ()).ok(), ..Default::default() };
+    for global in globals.contents().clone_list() {
+        wl.add_screen(globals.registry(), &global, &qh);
+    }
+    queue.roundtrip(&mut wl).map_err(|e| why(&e))?;
+    wl.publish();
+    let on = wl.chosen();
+    let screen = on.map(|id| &wl.screens[&id]);
+    // Older compositors don't tell a surface its scale: go by the screens' then.
+    if compositor.version() < 6 {
+        wl.scale = screen.map(|s| s.scale).or(wl.screens.values().map(|s| s.scale).max()).unwrap_or(1);
+    }
     let surface = compositor.create_surface(&qh, ());
-    let layer = shell.get_layer_surface(&surface, None, zwlr_layer_shell_v1::Layer::Top, "heyra".into(), &qh, ());
+    let layer = shell.get_layer_surface(&surface, screen.map(|s| &s.output), zwlr_layer_shell_v1::Layer::Top, "heyra".into(), &qh, ());
     layer.set_size(WIDTH as u32, HEIGHT as u32);
     layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::None);
     let anchor = |top: bool| if top { zwlr_layer_surface_v1::Anchor::Top } else { zwlr_layer_surface_v1::Anchor::Bottom };
@@ -144,7 +201,7 @@ fn run(state: &Shared, tx: &Sender<Cmd>) -> Result<(), String> {
     while !wl.configured {
         queue.blocking_dispatch(&mut wl).map_err(|e| why(&e))?;
         if wl.closed {
-            return Ok(());
+            return Ok(End::Closed);
         }
     }
     UP.store(true, Ordering::Relaxed);
@@ -164,6 +221,7 @@ fn run(state: &Shared, tx: &Sender<Cmd>) -> Result<(), String> {
     // At rest nothing moves, so it's drawn once and left alone.
     let mut rested = false;
     let mut hidden = false;
+    let mut bare = false;
 
     loop {
         // Wait for the compositor or the next frame, whichever is first.
@@ -178,7 +236,10 @@ fn run(state: &Shared, tx: &Sender<Cmd>) -> Result<(), String> {
         }
         queue.dispatch_pending(&mut wl).map_err(|e| why(&e))?;
         if wl.closed {
-            return Ok(());
+            return Ok(End::Closed);
+        }
+        if wl.chosen() != on {
+            return Ok(End::Moved);
         }
 
         // What's under the pointer, and what was clicked.
@@ -227,7 +288,7 @@ fn run(state: &Shared, tx: &Sender<Cmd>) -> Result<(), String> {
                 toast_high: toast.is_some() && s.phase != Phase::Ready,
                 tip: toast.is_none() && hover_since.is_some_and(|t| t.elapsed() > crate::HOVER_TIP_AFTER),
                 toast,
-                buttons: s.hands_free,
+                buttons: s.hands_free && ORB_ON.load(Ordering::Relaxed),
                 over: over.filter(|o| *o != Does::Open),
             };
             (s.phase, s.level, next)
@@ -236,6 +297,12 @@ fn run(state: &Shared, tx: &Sender<Cmd>) -> Result<(), String> {
         let away = matches!(phase, Phase::Loading | Phase::Error);
         if away && hidden {
             continue;
+        }
+        // Turned off, there's no orb, but still the words and toasts.
+        let now_bare = !crate::orb_shows(phase);
+        if now_bare != bare {
+            bare = now_bare;
+            rested = false;
         }
         let (listening, writing) = (phase == Phase::Listening, phase == Phase::Transcribing);
         let active = listening || writing;
@@ -263,7 +330,7 @@ fn run(state: &Shared, tx: &Sender<Cmd>) -> Result<(), String> {
         if showing {
             takes.extend(&art.areas);
         }
-        if phase == Phase::Ready {
+        if phase == Phase::Ready && !bare {
             takes.push((Rect::around(centre.0, centre.1, 26., 26.), Does::Open));
         }
         if takes != areas {
@@ -275,7 +342,7 @@ fn run(state: &Shared, tx: &Sender<Cmd>) -> Result<(), String> {
             surface.set_input_region(Some(&region));
             region.destroy();
         }
-        let orb = if away {
+        let orb = if away || bare {
             None
         } else {
             let pixels = (ORB * scale as f32) as u64;
@@ -597,10 +664,15 @@ impl Dispatch<wl_surface::WlSurface, ()> for Wayland {
     }
 }
 
-impl Dispatch<wl_output::WlOutput, ()> for Wayland {
-    fn event(wl: &mut Self, _: &wl_output::WlOutput, event: wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_output::Event::Scale { factor } = event {
-            wl.scale = wl.scale.max(factor.clamp(1, 4) as u32);
+impl Dispatch<wl_output::WlOutput, u32> for Wayland {
+    fn event(wl: &mut Self, _: &wl_output::WlOutput, event: wl_output::Event, id: &u32, _: &Connection, _: &QueueHandle<Self>) {
+        let Some(screen) = wl.screens.get_mut(id) else { return };
+        match event {
+            wl_output::Event::Geometry { model, .. } => screen.model = model,
+            wl_output::Event::Name { name } => screen.connector = name,
+            wl_output::Event::Scale { factor } => screen.scale = factor.clamp(1, 4) as u32,
+            wl_output::Event::Done => wl.publish(),
+            _ => {}
         }
     }
 }
@@ -649,7 +721,16 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Wayland {
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Wayland {
-    fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(wl: &mut Self, registry: &wl_registry::WlRegistry, event: wl_registry::Event, _: &GlobalListContents, _: &Connection, qh: &QueueHandle<Self>) {
+        match event {
+            wl_registry::Event::Global { name, interface, version } => wl.add_screen(registry, &Global { name, interface, version }, qh),
+            wl_registry::Event::GlobalRemove { name } => {
+                wl.screens.remove(&name);
+                wl.publish();
+            }
+            _ => {}
+        }
+    }
 }
 
 delegate_noop!(Wayland: ignore wl_compositor::WlCompositor);

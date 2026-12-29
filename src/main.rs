@@ -9,6 +9,7 @@ mod clipboard;
 mod engine;
 mod model;
 mod record;
+mod screens;
 mod store;
 mod ting;
 mod worker;
@@ -199,8 +200,9 @@ struct OrbDriver {
     rested: bool,
     /// Where the overlay is: under the menu bar, or above the Dock.
     top: bool,
+    /// The screen it was put on, by name.
+    screen: Option<String>,
     /// When that spot was last looked at.
-    #[cfg(windows)]
     checked: std::time::Instant,
 }
 
@@ -232,7 +234,6 @@ const HOVER_SCALE: f32 = 0.3;
 
 impl OrbDriver {
     fn new() -> Self {
-        gpu_orb::ORB_TOP.store(store::load_settings().orb_top, std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(target_os = "linux"))]
         let overlay = gpu_orb::Overlay::new().map_err(|e| store::log(&format!("orb: {e}"))).ok();
         #[cfg(target_os = "linux")]
@@ -243,29 +244,25 @@ impl OrbDriver {
             motion: gpu_orb::Motion::new(IDLE_SCALE),
             rested: false,
             top: gpu_orb::ORB_TOP.load(std::sync::atomic::Ordering::Relaxed),
-            #[cfg(windows)]
+            screen: screens::chosen(),
             checked: std::time::Instant::now(),
         }
     }
 
-    /// Called ~60 times a second. At rest it's a tiny still dark circle, drawn
-    /// once; talking grows it into the full orb.
     /// Centre of the orb on screen, once the overlay exists.
     fn centre(&self) -> Option<(f64, f64)> {
         self.overlay.as_ref().map(|o| o.centre)
     }
 
+    /// Called ~60 times a second. At rest it's a tiny still dark circle, drawn
+    /// once; talking grows it into the full orb.
     fn tick(&mut self, phase: Phase, level: f32, hovering: bool) {
         let Some(overlay) = self.overlay.as_mut() else { return };
         let top = gpu_orb::ORB_TOP.load(std::sync::atomic::Ordering::Relaxed);
-        if top != self.top {
-            self.top = top;
-            overlay.place(top);
-            self.rested = false;
-        }
-        // Once a second: the taskbar, the screen or its scale may have changed.
-        #[cfg(windows)]
-        if self.checked.elapsed() > Duration::from_secs(1) {
+        let screen = screens::chosen();
+        // And once a second: the taskbar or Dock, the screens or their scale may have changed.
+        if top != self.top || screen != self.screen || self.checked.elapsed() > Duration::from_secs(1) {
+            (self.top, self.screen) = (top, screen);
             self.checked = std::time::Instant::now();
             if overlay.place(top) {
                 self.rested = false;
@@ -274,7 +271,7 @@ impl OrbDriver {
         let now = std::time::Instant::now();
         let dt = now.duration_since(self.last).as_secs_f32().min(0.1);
         self.last = now;
-        if matches!(phase, Phase::Loading | Phase::Error) {
+        if !orb_shows(phase) {
             overlay.hide();
             self.rested = false;
             return;
@@ -295,6 +292,13 @@ impl OrbDriver {
         self.rested = settled;
         overlay.draw(self.motion.uniforms());
     }
+}
+
+/// Is the orb up? Turned off it never is, and with dictation off its dot goes too.
+fn orb_shows(phase: Phase) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let ready = phase == Phase::Ready && worker::DICTATION.load(Relaxed);
+    gpu_orb::ORB_ON.load(Relaxed) && (ready || matches!(phase, Phase::Listening | Phase::Transcribing))
 }
 
 /// The words box's ×: hide it now, and stop showing words while talking.
@@ -613,6 +617,9 @@ fn run_app(args: Vec<String>) {
     } else {
         First::Home
     };
+    gpu_orb::ORB_TOP.store(settings.orb_top, std::sync::atomic::Ordering::Relaxed);
+    gpu_orb::ORB_ON.store(settings.orb, std::sync::atomic::Ordering::Relaxed);
+    *screens::ORB_SCREEN.lock().unwrap() = settings.orb_screen.clone();
     #[cfg(target_os = "linux")]
     overlay::start(state.clone(), tx.clone());
     run_windows(state.clone(), tx.clone(), first);
@@ -678,6 +685,7 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
         #[cfg(not(target_os = "macos"))]
         let mut tray_lit = false;
         let mut shown_model: Option<Option<&'static str>> = None;
+        let mut shown_switches = None;
         let main_state = state.clone();
         let main_tx = tx.clone();
 
@@ -717,7 +725,8 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
                 };
                 let ok = cx.update(|cx| {
                     // At rest, the pointer over the dot wakes it a little; a click opens Heyra.
-                    let resting = phase == Phase::Ready;
+                    let shows = orb_shows(phase);
+                    let resting = phase == Phase::Ready && shows;
                     let hovering = resting
                         && orb.centre().is_some_and(|(cx_, cy)| {
                             let (px_, py) = gpu_orb::pointer();
@@ -781,7 +790,7 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
                         }
                         _ => {}
                     }
-                    match (button_windows.is_empty(), hands_free, orb.centre()) {
+                    match (button_windows.is_empty(), hands_free && shows, orb.centre()) {
                         (true, true, Some(centre)) => {
                             for ((glyph, side, _), clicked) in buttons.iter().zip(&pressed) {
                                 let button = ui::OrbButton { glyph, clicked: clicked.clone() };
@@ -926,6 +935,10 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
                             // A click toggles the item's own tick: put the ticks right again.
                             shown_model = None;
                         }
+                        Some(tray::Action::Flip(switch)) => {
+                            switch.set(!switch.on());
+                            shown_switches = None;
+                        }
                         Some(tray::Action::Quit) => quit(cx),
                         None => {}
                     }
@@ -936,6 +949,14 @@ fn run_windows(state: worker::Shared, tx: mpsc::Sender<Cmd>, first: First) {
                     {
                         tray_lit = phase == Phase::Listening;
                         t.show_listening(tray_lit);
+                    }
+                    // So do the ticks: Settings has the same switches.
+                    let now = (tray_mark::Switch::ALL.map(|s| s.on()), ui::has_orb());
+                    if let Some(t) = &tray
+                        && shown_switches != Some(now)
+                    {
+                        t.show_switches();
+                        shown_switches = Some(now);
                     }
                     // The tick follows the model in use, however it was chosen.
                     if let Some(t) = &tray {

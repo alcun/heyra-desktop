@@ -10,6 +10,8 @@
 - Heyra is on Linux, as an early version: one AppImage, made for KDE Plasma and other desktops with a tray.
   It asks once for permission to hear right Ctrl and paste. The orb and live words show on
   KDE Plasma, COSMIC, Sway and Hyprland; GNOME has no place for them.
+- The orb can go on any screen, or be turned off, in Settings.
+- Dictation, the orb, the live preview and sounds turn on and off from the menu.
 - One file to download for each system: Heyra.dmg, HeyraSetup.exe and Heyra.AppImage.
 - Pressing another key while you talk no longer throws the take away. Only within the first
   second, when it's a shortcut using the same key. Esc still cancels.

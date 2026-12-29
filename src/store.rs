@@ -245,6 +245,12 @@ pub struct Settings {
     /// The orb sits under the menu bar instead of above the Dock.
     #[serde(default)]
     pub orb_top: bool,
+    /// The orb shows at all.
+    #[serde(default = "yes")]
+    pub orb: bool,
+    /// The screen it's on, by name (see screens.rs). None: the main one.
+    #[serde(default)]
+    pub orb_screen: Option<String>,
     /// The welcome window has been shown.
     #[serde(default)]
     pub onboarded: bool,
@@ -281,7 +287,7 @@ fn yes() -> bool {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { mic: None, keep_last_clip: false, login_offered: false, button: None, sounds: true, mute_while_talking: false, while_talking: None, orb_top: false, onboarded: false, keep_mic_ready: true, show_words: true, sidebar_narrow: false, appearance: None, last_version: None, update_offered: None, model: None, model_folder: None }
+        Self { mic: None, keep_last_clip: false, login_offered: false, button: None, sounds: true, mute_while_talking: false, while_talking: None, orb_top: false, orb: true, orb_screen: None, onboarded: false, keep_mic_ready: true, show_words: true, sidebar_narrow: false, appearance: None, last_version: None, update_offered: None, model: None, model_folder: None }
     }
 }
 

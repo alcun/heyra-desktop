@@ -1,11 +1,68 @@
 //! What every tray icon shares: the menu's actions and the h mark's pixels.
 
+use std::sync::atomic::Ordering::Relaxed;
+
+use crate::gpu_orb::ORB_ON;
+use crate::store;
+use crate::worker::{DICTATION, SHOW_WORDS};
+
 pub enum Action {
     Open,
     Settings,
     PasteLast,
     UseModel(&'static str),
+    Flip(Switch),
     Quit,
+}
+
+/// What the menu turns on and off. All but dictation are in Settings too.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Switch {
+    Dictation,
+    Orb,
+    Words,
+    Sounds,
+}
+
+impl Switch {
+    pub const ALL: [Switch; 4] = [Switch::Dictation, Switch::Orb, Switch::Words, Switch::Sounds];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Switch::Dictation => "Dictation",
+            Switch::Orb => "Orb",
+            Switch::Words => "Live preview",
+            Switch::Sounds => "Sounds",
+        }
+    }
+
+    pub fn on(self) -> bool {
+        match self {
+            Switch::Dictation => DICTATION.load(Relaxed),
+            Switch::Orb => ORB_ON.load(Relaxed),
+            Switch::Words => SHOW_WORDS.load(Relaxed),
+            Switch::Sounds => crate::sound::enabled(),
+        }
+    }
+
+    pub fn set(self, on: bool) {
+        let settings = store::load_settings();
+        match self {
+            Switch::Dictation => DICTATION.store(on, Relaxed),
+            Switch::Orb => {
+                ORB_ON.store(on, Relaxed);
+                store::save_settings(&store::Settings { orb: on, ..settings });
+            }
+            Switch::Words => {
+                SHOW_WORDS.store(on, Relaxed);
+                store::save_settings(&store::Settings { show_words: on, ..settings });
+            }
+            Switch::Sounds => {
+                crate::sound::set_enabled(on);
+                store::save_settings(&store::Settings { sounds: on, ..settings });
+            }
+        }
+    }
 }
 
 /// The icon's colour while Heyra listens, where there's no orb to show it.

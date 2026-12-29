@@ -84,7 +84,8 @@ If there's nowhere to type, Heyra keeps the take on a card for you to copy (Mac 
 - The Dictionary fixes misheard words: `a cappy bar => capybara`
 - Plug in any microphone and Heyra switches to it
 - While dictating: mute or lower the sound (Mac and Linux)
-- The orb can sit at the bottom or the top of the screen
+- The orb can sit at the bottom or the top of any screen, or be turned off
+- The menu turns dictation, the orb, the live preview and sounds on and off
 - Takes can run to 30 minutes
 
 Heyra writes while you talk, so the wait stays around half a second however long you

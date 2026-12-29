@@ -286,7 +286,8 @@ pub struct Overlay {
     pub centre: (f64, f64),
     layer: MetalLayer,
     gpu: Gpu,
-    pixels: f64,
+    /// The panel's frame and its screen's pixels to a point, as last placed.
+    at: (NSRect, f64),
     visible: bool,
 }
 
@@ -296,14 +297,43 @@ const SIZE: f64 = 120.0;
 /// Where the orb sits: under the menu bar, or (the default) above the Dock.
 pub static ORB_TOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The panel's frame for the orb's spot on the main screen, in Cocoa's bottom-left points.
+/// The orb shows at all.
+pub static ORB_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Every screen, the one with the menu bar first, and where each is: Cocoa counts up from
+/// that one's bottom, these count down.
 #[cfg(target_os = "macos")]
-unsafe fn spot(top: bool) -> NSRect {
-    let screen = unsafe { NSScreen::mainScreen(nil) };
+fn all_screens() -> Vec<(id, crate::screens::Area)> {
+    unsafe {
+        let screens: id = msg_send![class!(NSScreen), screens];
+        let count: u64 = msg_send![screens, count];
+        (0..count)
+            .map(|i| {
+                let screen: id = msg_send![screens, objectAtIndex: i];
+                let f = NSScreen::frame(screen);
+                (screen, (f.origin.x, -(f.origin.y + f.size.height), f.size.width, f.size.height))
+            })
+            .collect()
+    }
+}
+
+/// The screens the orb can go on.
+#[cfg(target_os = "macos")]
+pub fn screens() -> Vec<String> {
+    crate::screens::names(&all_screens().iter().map(|(_, area)| *area).collect::<Vec<_>>())
+}
+
+/// The panel's frame for the orb's spot on its screen, in Cocoa's bottom-left points, and the
+/// screen's pixels to a point. None while there's no screen (the Mac's asleep).
+#[cfg(target_os = "macos")]
+fn spot(top: bool) -> Option<(NSRect, f64)> {
+    let all = all_screens();
+    let (screen, _) = *all.get(crate::screens::pick(&all.iter().map(|(_, area)| *area).collect::<Vec<_>>()))?;
     let frame = unsafe { NSScreen::visibleFrame(screen) }; // excludes the Dock and menu bar
+    let scale: f64 = unsafe { msg_send![screen, backingScaleFactor] };
     let x = frame.origin.x + (frame.size.width - SIZE) / 2.0;
     let y = if top { frame.origin.y + frame.size.height - SIZE - 6.0 } else { frame.origin.y + 18.0 };
-    NSRect::new(NSPoint::new(x, y), NSSize::new(SIZE, SIZE))
+    Some((NSRect::new(NSPoint::new(x, y), NSSize::new(SIZE, SIZE)), scale))
 }
 
 /// The centre of a frame, in top-left screen points (GPUI's coordinates).
@@ -321,9 +351,7 @@ impl Overlay {
     pub fn new() -> Result<Self, String> {
         let gpu = Gpu::new()?;
         unsafe {
-            let screen = NSScreen::mainScreen(nil);
-            let scale: f64 = msg_send![screen, backingScaleFactor];
-            let rect = spot(ORB_TOP.load(std::sync::atomic::Ordering::Relaxed));
+            let (rect, scale) = spot(ORB_TOP.load(std::sync::atomic::Ordering::Relaxed)).ok_or("no screen to show it on")?;
             let style = NSWindowStyleMask::NSBorderlessWindowMask.bits() | (1 << 7); // non-activating panel
             let panel: id = msg_send![class!(NSPanel), alloc];
             let panel: id = msg_send![panel,
@@ -352,17 +380,26 @@ impl Overlay {
             view.setWantsLayer(YES);
             let _: () = msg_send![view, setLayer: layer.as_ref() as *const _ as id];
             let centre = centre_of(rect);
-            Ok(Self { panel, centre, layer, gpu, pixels: SIZE * scale, visible: false })
+            Ok(Self { panel, centre, layer, gpu, at: (rect, scale), visible: false })
         }
     }
 
-    /// Move to the top or bottom spot.
-    pub fn place(&mut self, top: bool) {
+    /// Go to the top or bottom spot, wherever that is now: the Dock, the screens or their
+    /// scale may have changed. True if it moved, and needs drawing again.
+    pub fn place(&mut self, top: bool) -> bool {
+        let Some((rect, scale)) = spot(top) else { return false };
+        let (was, was_scale) = self.at;
+        if (rect.origin.x, rect.origin.y, scale) == (was.origin.x, was.origin.y, was_scale) {
+            return false;
+        }
+        self.at = (rect, scale);
+        self.layer.set_contents_scale(scale);
+        self.layer.set_drawable_size(CGSize::new(SIZE * scale, SIZE * scale));
         unsafe {
-            let rect = spot(top);
             let _: () = msg_send![self.panel, setFrame: rect display: YES];
             self.centre = centre_of(rect);
         }
+        true
     }
 
     pub fn show(&mut self) {
@@ -383,7 +420,7 @@ impl Overlay {
         if !self.visible {
             return;
         }
-        u.res = [self.pixels as f32, self.pixels as f32];
+        u.res = [(SIZE * self.at.1) as f32; 2];
         let Some(drawable) = self.layer.next_drawable() else { return };
         let buffer = self.gpu.encode(drawable.texture(), &u);
         buffer.present_drawable(drawable);
@@ -404,7 +441,7 @@ pub fn pointer() -> (f64, f64) {
 }
 
 #[cfg(windows)]
-pub use crate::orb::{Gpu, Overlay, pointer};
+pub use crate::orb::{Gpu, Overlay, pointer, screens};
 
 /// Linux draws its own overlay (linux/overlay.rs), so the one here never exists.
 #[cfg(target_os = "linux")]
@@ -417,7 +454,9 @@ pub struct Overlay {
 
 #[cfg(target_os = "linux")]
 impl Overlay {
-    pub fn place(&mut self, _top: bool) {}
+    pub fn place(&mut self, _top: bool) -> bool {
+        false
+    }
 
     pub fn show(&mut self) {}
 
@@ -425,6 +464,9 @@ impl Overlay {
 
     pub fn draw(&self, _u: Uniforms) {}
 }
+
+#[cfg(target_os = "linux")]
+pub use crate::overlay::screens;
 
 #[cfg(target_os = "linux")]
 pub fn pointer() -> (f64, f64) {

@@ -236,6 +236,10 @@ const DOUBLE_TAP: Duration = Duration::from_millis(500);
 /// The Settings switch for the words above the orb while talking. Off, no drafts are made.
 pub static SHOW_WORDS: AtomicBool = AtomicBool::new(true);
 
+/// Dictation is on. Off, from the menu, push-to-talk does nothing until it's back on or
+/// Heyra is opened again: never saved, so nobody finds Heyra not working one morning.
+pub static DICTATION: AtomicBool = AtomicBool::new(true);
+
 /// The Settings switch for keeping the microphone open between takes.
 pub static KEEP_MIC_READY: AtomicBool = AtomicBool::new(true);
 
@@ -629,6 +633,7 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
                 finish(&state, &engine, ahead.take(), &recorder, true, &mut mute);
                 ready(&state);
             }
+            Cmd::Key(Key::Down) if !recording && !DICTATION.load(Ordering::Relaxed) => {}
             // Nothing to hear with yet.
             Cmd::Key(Key::Down) if recorder.is_silent() => {}
             Cmd::Key(Key::Down) if !recording => {
@@ -745,6 +750,7 @@ pub fn run(state: Shared, cmds: Receiver<Cmd>) {
             s.ting_heard
                 || s.devices.iter().any(|m| m.name == recorder.device_name && m.kind == crate::mics::Kind::Wired)
         };
-        recorder.set_live(recording || plugged_in || KEEP_MIC_READY.load(Ordering::Relaxed));
+        let between = DICTATION.load(Ordering::Relaxed) && (plugged_in || KEEP_MIC_READY.load(Ordering::Relaxed));
+        recorder.set_live(recording || between);
     }
 }

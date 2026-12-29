@@ -9,7 +9,7 @@ use ksni::menu::{CheckmarkItem, StandardItem, Submenu};
 use ksni::{Icon, MenuItem};
 
 pub use super::tray_mark::Action;
-use super::tray_mark::{GOLD, SIZE, mark};
+use super::tray_mark::{GOLD, SIZE, Switch, mark};
 
 struct Item {
     actions: Sender<Action>,
@@ -74,14 +74,29 @@ impl ksni::Tray for Item {
                 .into()
             })
             .collect();
-        vec![
-            item("Open Heyra", || Action::Open),
-            item("Paste last take", || Action::PasteLast),
+        // Without the orb's place on this desktop, there's no orb or words to turn off.
+        let orb = crate::overlay::UP.load(std::sync::atomic::Ordering::Relaxed);
+        let switches = Switch::ALL.into_iter().filter(|s| orb || !matches!(s, Switch::Orb | Switch::Words)).map(|s| {
+            CheckmarkItem {
+                label: s.name().into(),
+                checked: s.on(),
+                activate: Box::new(move |tray: &mut Self, _token| {
+                    let _ = tray.actions.send(Action::Flip(s));
+                }),
+                ..Default::default()
+            }
+            .into()
+        });
+        let mut menu = vec![item("Open Heyra", || Action::Open), item("Paste last take", || Action::PasteLast), MenuItem::Separator];
+        menu.extend(switches);
+        menu.extend([
+            MenuItem::Separator,
             Submenu { label: "Voice model".into(), submenu: models, ..Default::default() }.into(),
             item("Settings…", || Action::Settings),
             MenuItem::Separator,
             item("Quit Heyra", || Action::Quit),
-        ]
+        ]);
+        menu
     }
 }
 
@@ -96,6 +111,11 @@ impl Tray {
 
     pub fn show_listening(&self, on: bool) {
         self.0.handle.update(|item| item.listening = on);
+    }
+
+    /// Tick what's on: an update reads the menu again.
+    pub fn show_switches(&self) {
+        self.0.handle.update(|_| ());
     }
 
     pub fn show_model(&self, current: Option<&str>) {
