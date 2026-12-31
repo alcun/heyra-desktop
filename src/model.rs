@@ -16,7 +16,7 @@ pub struct Model {
     /// One short line on what it's good at.
     pub note: &'static str,
     /// The folder inside the archive, and under models/.
-    dir: &'static str,
+    pub dir: &'static str,
     /// Download size, for the list.
     pub mb: u32,
     sha256: &'static str,
