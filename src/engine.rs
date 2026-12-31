@@ -2,8 +2,10 @@
 //! (macOS, Windows, Linux); an Apple engine can slot in later behind the same trait.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
@@ -20,7 +22,11 @@ fn lock(engine: &Shared) -> MutexGuard<'_, Box<dyn Engine>> {
 
 /// A sherpa-onnx model of any kind Heyra knows: Parakeet and the models built on it,
 /// Whisper, Canary, Moonshine, Qwen3-ASR, Cohere Transcribe and NeMo CTC.
-pub struct Transducer(OfflineRecognizer);
+pub struct Transducer {
+    recognizer: OfflineRecognizer,
+    /// Ultra writes every "um"; Heyra leaves them out. The other models are left as they are.
+    no_ums: bool,
+}
 
 impl Transducer {
     pub fn load(dir: &Path) -> Result<Self, String> {
@@ -85,23 +91,64 @@ impl Transducer {
         m.num_threads = 4;
         config.decoding_method = Some("greedy_search".into());
         OfflineRecognizer::create(&config)
-            .map(Self)
+            .map(|recognizer| Self { recognizer, no_ums: dir.file_name().is_some_and(|n| n == crate::model::ULTRA.dir) })
             .ok_or_else(|| format!("could not load the model in {}", dir.display()))
     }
 }
 
 impl Engine for Transducer {
     fn transcribe(&mut self, sample_rate: u32, samples: &[f32]) -> String {
-        let stream = self.0.create_stream();
+        let stream = self.recognizer.create_stream();
         // A word right at an edge (a piece cut near it) is often dropped without a
         // moment of silence around it.
         let pad = vec![0.0; (sample_rate as f32 * PAD_SECS) as usize];
         stream.accept_waveform(sample_rate as i32, &pad);
         stream.accept_waveform(sample_rate as i32, samples);
         stream.accept_waveform(sample_rate as i32, &pad);
-        self.0.decode(&stream);
-        stream.get_result().map(|r| r.text.trim().to_string()).unwrap_or_default()
+        self.recognizer.decode(&stream);
+        let text = stream.get_result().map(|r| tidy(&r.text)).unwrap_or_default();
+        if self.no_ums { without_ums(&text) } else { text }
     }
+}
+
+/// Without the marks a model writes for what it has no letter for, such as Bark's "<unk>" for a quote mark.
+fn tidy(text: &str) -> String {
+    text.replace("<unk>", " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Without "um" and "uh". "Um" is a word in German and Portuguese, so it only goes from English.
+fn without_ums(text: &str) -> String {
+    let plain = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let count = |list: &[&str]| text.split_whitespace().filter(|w| list.contains(&plain(w).as_str())).count();
+    let english = count(&["the", "and", "i", "to", "of", "it", "is", "that", "you", "we", "this", "for", "my", "so", "but", "have", "with", "what"]);
+    let other = count(&["der", "das", "und", "ist", "nicht", "ich", "zu", "ein", "eine", "den", "wir", "sie", "es", "auf", "mit", "que", "não", "uma", "para", "com", "o", "e", "de", "é"]);
+    let is_um = |w: &str| match plain(w).as_str() {
+        "uh" | "uhh" | "uhm" | "umm" => true,
+        "um" => english > other || (other == 0 && text.split_whitespace().count() <= 3),
+        _ => false,
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut capital = false;
+    for w in text.split_whitespace() {
+        if is_um(w) {
+            // The end of a sentence stays; a comma goes with the "um".
+            if let (Some(end), Some(last)) = (w.chars().last().filter(|c| ".?!".contains(*c)), out.last_mut()) {
+                let kept = last.trim_end_matches([',', ';', ':']).len();
+                last.truncate(kept);
+                if !last.ends_with(['.', '?', '!']) {
+                    last.push(end);
+                }
+            }
+            capital |= w.chars().next().is_some_and(char::is_uppercase);
+            continue;
+        }
+        let first = std::mem::take(&mut capital);
+        out.push(match w.chars().next() {
+            Some(c) if first && c.is_lowercase() => c.to_uppercase().chain(w.chars().skip(1)).collect(),
+            _ => w.to_string(),
+        });
+    }
+    out.join(" ")
 }
 
 const PAD_SECS: f32 = 0.3;
@@ -134,12 +181,14 @@ pub fn transcribe_long(engine: &mut dyn Engine, sample_rate: u32, samples: &[f32
 /// and only past `AHEAD_MAX_SECS` cuts at the quietest moment it has.
 const AHEAD_MIN_SECS: f32 = 10.0;
 const OVERLAP_SECS: f32 = 1.0;
-/// Drafts while talking only while the words not yet in a piece are this short: a
-/// draft the engine is still on when the take ends is waited for.
-const DRAFT_MAX_SECS: f32 = 6.0;
-/// Seconds of new words before the next draft: fewer drafts, less chance the end of a
-/// take finds the engine busy with one.
-const DRAFT_EVERY_SECS: f32 = 1.5;
+/// Drafts while talking only while one should take the engine no longer than this: a
+/// draft the engine is still on when the take ends is waited for. Six seconds of words
+/// are always drafted.
+const DRAFT_WAIT_SECS: f32 = 0.9;
+const DRAFT_ALWAYS_SECS: f32 = 6.0;
+/// Seconds of new words before the next draft, or twice what the last draft took if
+/// that's longer, so a slow computer isn't kept busy with them.
+const DRAFT_EVERY_SECS: f32 = 0.6;
 const AHEAD_MAX_SECS: f32 = 20.0;
 /// A pause: 100 ms at under this share of the take's speaking loudness.
 const PAUSE_SHARE: f32 = 0.12;
@@ -161,6 +210,9 @@ pub struct Ahead {
     /// The latest finished draft, shown until the next one is ready.
     drafted: Option<(usize, usize, String)>,
     drafts: bool,
+    /// What the last draft took, in nanoseconds, and the seconds of audio it heard.
+    last_took: Arc<AtomicU64>,
+    last_heard: f32,
 }
 
 /// A piece of the take: still with the engine, or written.
@@ -181,7 +233,7 @@ impl Piece {
 impl Ahead {
     /// `drafts`: also write the latest words roughly while talking, to show them.
     pub fn new(engine: Shared, sample_rate: u32, drafts: bool) -> Self {
-        Self { engine, sample_rate, cut: 0, looked: 0, pieces: Vec::new(), ends: Vec::new(), draft: None, drafted: None, drafts }
+        Self { engine, sample_rate, cut: 0, looked: 0, pieces: Vec::new(), ends: Vec::new(), draft: None, drafted: None, drafts, last_took: Arc::default(), last_heard: 0.0 }
     }
 
     /// How much audio before a cut the next piece hears again. The engine often skips
@@ -249,13 +301,26 @@ impl Ahead {
     /// they're short enough not to keep the engine from the end of the take for long.
     fn redraft(&mut self, len: usize, audio: Vec<f32>, from: usize) {
         let rate = self.sample_rate as f32;
-        let every = (DRAFT_EVERY_SECS * rate) as usize;
+        let took = self.last_took.load(Ordering::Relaxed) as f32 / 1e9;
+        let every = (DRAFT_EVERY_SECS.max(took * 2.0) * rate) as usize;
+        let secs = audio.len() as f32 / rate;
+        // Going by how fast the last one went.
+        let quick = secs <= DRAFT_ALWAYS_SECS || (took > 0.0 && took / self.last_heard * secs <= DRAFT_WAIT_SECS);
         let fresh = len >= self.cut + every && self.draft.as_ref().is_none_or(|(_, to, _)| len >= to + every);
-        if !self.drafts || self.busy() || !fresh || len - self.cut > (DRAFT_MAX_SECS * rate) as usize {
+        if !self.drafts || self.busy() || !fresh || !quick {
             return;
         }
         let (engine, rate) = (self.engine.clone(), self.sample_rate);
-        self.draft = Some((from, len, Piece::Writing(std::thread::spawn(move || lock(&engine).transcribe(rate, &audio)))));
+        self.last_heard = secs;
+        let last_took = self.last_took.clone();
+        let writing = std::thread::spawn(move || {
+            let mut engine = lock(&engine);
+            let started = Instant::now();
+            let text = engine.transcribe(rate, &audio);
+            last_took.store(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            text
+        });
+        self.draft = Some((from, len, Piece::Writing(writing)));
     }
 
     /// Everything written so far, the draft of the latest words included: for showing
@@ -327,7 +392,24 @@ impl Ahead {
 
 #[cfg(test)]
 mod tests {
-    use super::join;
+    use super::{join, tidy, without_ums};
+
+    #[test]
+    fn leaves_out_ums() {
+        assert_eq!(without_ums("There was uh I understand there was a really good one."), "There was I understand there was a really good one.");
+        assert_eq!(without_ums("Um, so it's um real easy to get to the airport."), "So it's real easy to get to the airport.");
+        assert_eq!(without_ums("I was going to, um."), "I was going to.");
+        assert_eq!(without_ums("Um."), "");
+        assert_eq!(without_ums("An umbrella for the uhlan."), "An umbrella for the uhlan.");
+        // A word in German and Portuguese.
+        assert_eq!(without_ums("Wir treffen uns um acht, und es ist nicht weit."), "Wir treffen uns um acht, und es ist nicht weit.");
+        assert_eq!(without_ums("Eu tenho um carro que é de Lisboa."), "Eu tenho um carro que é de Lisboa.");
+    }
+
+    #[test]
+    fn leaves_out_marks_for_unknown_letters() {
+        assert_eq!(tidy("Come, come,<unk> said Holmes kindly.<unk>It is human to err.<unk>"), "Come, come, said Holmes kindly. It is human to err.");
+    }
 
     #[test]
     fn drops_words_heard_twice() {

@@ -27,6 +27,20 @@ pub struct Model {
     sources: &'static [&'static str],
 }
 
+pub const ULTRA: Model = Model {
+    id: "parakeet-ultra",
+    name: "Parakeet Ultra",
+    note: "25 languages, no um or uh",
+    dir: "sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8",
+    mb: 488,
+    sha256: "daf0c8a415d98707b4d0815387d9fce02449725710f7447062578a5dd823d50b",
+    has: "encoder.int8.weights",
+    sources: &[
+        "https://github.com/alcun/heyra-desktop/releases/download/model-parakeet-ultra/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2",
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2",
+    ],
+};
+
 pub const PARAKEET: Model = Model {
     id: "parakeet-v3",
     name: "Parakeet v3",
@@ -78,15 +92,14 @@ pub const PARAKEET_V2: Model = Model {
     ],
 };
 
-pub const ALL: [&Model; 4] = [&BARK_CLEAN, &FLUID, &PARAKEET_V2, &PARAKEET];
+pub const ALL: [&Model; 5] = [&ULTRA, &BARK_CLEAN, &FLUID, &PARAKEET_V2, &PARAKEET];
 
 /// The three the welcome window offers, one for each kind of need; the rest are in Settings.
-pub const WELCOME: [&Model; 3] = [&BARK_CLEAN, &FLUID, &PARAKEET];
+pub const WELCOME: [&Model; 3] = [&ULTRA, &BARK_CLEAN, &FLUID];
 
-/// The model a new install starts with: Bark Clean on a Mac set to English,
-/// Parakeet (which finds the language itself) on any other.
+/// The model a new install starts with. It finds the language itself.
 pub fn default() -> &'static Model {
-    if first_language().is_none_or(|l| l.starts_with("en")) { &BARK_CLEAN } else { &PARAKEET }
+    &ULTRA
 }
 
 /// The Mac's first preferred language, such as "en-GB".

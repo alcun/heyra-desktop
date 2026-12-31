@@ -36,7 +36,8 @@ pub const GOLD: u32 = 0xd9a86a; // live signal
 pub const REC: u32 = 0xe0795a; // recording light
 
 pub const SANS: &str = "Space Grotesk";
-pub const MONO: &str = "Martian Mono";
+// Windows knows the regular weight by its full name.
+pub const MONO: &str = if cfg!(windows) { "Martian Mono Std Rg" } else { "Martian Mono" };
 /// Titles and the wordmark.
 pub const DISPLAY: &str = "Outland";
 

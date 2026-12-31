@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.1
+
+- Parakeet Ultra is on the list, and new installs start with it: fewer mistakes than the others Heyra
+  has across public test sets, better with noise around you, and 25 languages. Heyra leaves out
+  the "um"s and "uh"s it writes in English. If Heyra is already set up, pick it in Settings.
+- Words keep coming as you talk. They used to stop after six seconds, then jump at the next
+  pause or when you let go.
+- Bark no longer writes "<unk>" where a quote mark belongs.
+- The small type on Windows is the right font.
+
 ## 0.7.0
 
 - Heyra is on Windows. Hold right Ctrl, talk and let go, and the words are pasted where
