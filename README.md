@@ -106,6 +106,7 @@ downloads.
 | Model | Size | For | Average | Off the cuff |
 |---|--:|---|--:|--:|
 | Bark 3.0 Clean | 399&nbsp;MB | English, leaves out "um", "uh" and false starts | 9.3 | **5.6** |
+| Parakeet Ultra | 488&nbsp;MB | English and 24 European languages, good in noise | 6.7 | 14.3 |
 | Fluid Speech Mini | 312&nbsp;MB | English, every word | **6.7** | 16.8 |
 | Parakeet v2 | 460&nbsp;MB | English, meetings and calls | 7.3 | 16.2 |
 | Parakeet v3 | 488&nbsp;MB | English and 24 European languages | 7.1 | 16.7 |
@@ -120,7 +121,9 @@ transducers, Whisper, Canary, Moonshine, Qwen3-ASR or Cohere Transcribe.
 
 Bark 3.0 Clean ([Underdog](https://huggingface.co/ConwayResearch/Underdog-Bark-3.0-Clean))
 and Fluid Speech Mini ([FluidVoice](https://huggingface.co/FluidVoice-Labs/fluid-speech-mini-onnx))
-are fine-tunes of NVIDIA's Parakeet TDT 0.6B v3, converted for sherpa-onnx.
+are fine-tunes of NVIDIA's Parakeet TDT 0.6B v3, converted for sherpa-onnx, and so is
+[Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) by Moondream. Its off the cuff number is
+with the "um"s Heyra leaves out.
 
 ## Build from source
 

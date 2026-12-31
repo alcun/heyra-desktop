@@ -92,14 +92,15 @@ pub const PARAKEET_V2: Model = Model {
     ],
 };
 
-pub const ALL: [&Model; 5] = [&ULTRA, &BARK_CLEAN, &FLUID, &PARAKEET_V2, &PARAKEET];
+pub const ALL: [&Model; 5] = [&BARK_CLEAN, &ULTRA, &FLUID, &PARAKEET_V2, &PARAKEET];
 
 /// The three the welcome window offers, one for each kind of need; the rest are in Settings.
-pub const WELCOME: [&Model; 3] = [&ULTRA, &BARK_CLEAN, &FLUID];
+pub const WELCOME: [&Model; 3] = [&BARK_CLEAN, &FLUID, &ULTRA];
 
-/// The model a new install starts with. It finds the language itself.
+/// The model a new install starts with: Bark Clean on a computer set to English, as it writes
+/// what you meant, restarts tidied. Ultra, which finds the language itself, on any other.
 pub fn default() -> &'static Model {
-    &ULTRA
+    if first_language().is_none_or(|l| l.starts_with("en")) { &BARK_CLEAN } else { &ULTRA }
 }
 
 /// The Mac's first preferred language, such as "en-GB".

@@ -2,9 +2,9 @@
 
 ## 0.7.1
 
-- Parakeet Ultra is on the list, and new installs start with it: fewer mistakes than the others Heyra
-  has across public test sets, better with noise around you, and 25 languages. Heyra leaves out
-  the "um"s and "uh"s it writes in English. If Heyra is already set up, pick it in Settings.
+- Parakeet Ultra is in Settings: 25 languages, fewer mistakes than Parakeet v3 and steadier than Bark
+  with noise around you. Heyra leaves out the "um"s and "uh"s it writes in English. New installs in
+  a language other than English start with it.
 - Words keep coming as you talk. They used to stop after six seconds, then jump at the next
   pause or when you let go.
 - Bark no longer writes "<unk>" where a quote mark belongs.
